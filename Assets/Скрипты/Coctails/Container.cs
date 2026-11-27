@@ -12,12 +12,14 @@ public class Container : Usable
     [Header("Визуал жидкости")]
     public Transform liquidTransform;
     public Renderer liquidRenderer;
+    public string liquidChildName = "Liquid";
 
-    [Header("Наклон и встряхивание")]
-    public Vector3 pourTiltEuler = new Vector3(70f, 0f, 0f);
-    public float tiltSpeed = 8f;
-    public float shakeAmplitude = 0.03f;
-    public float shakeFrequency = 35f;
+    [Header("Приём струи")]
+    [Tooltip("Локальный внутренний радиус отверстия, через которое проходит струя.")]
+    [Min(0f)] public float pourOpeningRadius = 0.04f;
+
+    [Tooltip("Локальная глубина от кромки до внутреннего дна. Ноль — контакт на уровне отверстия.")]
+    [Min(0f)] public float pourInteriorDepth = 0.118f;
 
     public bool IsShaken { get; private set; }
 
@@ -28,38 +30,118 @@ public class Container : Usable
 
     readonly Dictionary<IngredientData, float> contents = new Dictionary<IngredientData, float>();
     float shakeTimer;
-    float bottomY;
-    float fullHeight;
 
-    private Quaternion _targetRotation;
-    private Vector3 _targetLocalPosition;
-    private bool _hasTarget;
+    float baseScaleY = 1f;
+    float meshMinY = -0.5f;
+    float bottomY;
+    bool hasGeometry;
 
     void Awake()
     {
+        FindLiquid();
+        CacheGeometry();
+        UpdateVisual();
+        CachePourSpoutFromRenderers(0.85f, liquidTransform);
+    }
+
+    public override float VisualPourRate => pourRate;
+
+    public override float VisualPourViscosity
+    {
+        get
+        {
+            float total = 0f;
+            float weighted = 0f;
+            foreach (var entry in contents)
+            {
+                total += entry.Value;
+                weighted += entry.Key.pourViscosity * entry.Value;
+            }
+            return total > 0.01f ? weighted / total : base.VisualPourViscosity;
+        }
+    }
+
+    public float GetPourContactHeight(Matrix4x4 worldToOpening)
+    {
+        float bottom = -pourInteriorDepth;
+        if (liquidTransform == null || liquidRenderer == null || !liquidTransform.gameObject.activeInHierarchy)
+            return bottom;
+
+        Bounds bounds = liquidRenderer.localBounds;
+        Vector3 localTop = new Vector3(bounds.center.x, bounds.max.y, bounds.center.z);
+        Vector3 worldTop = liquidTransform.TransformPoint(localTop);
+        return Mathf.Clamp(worldToOpening.MultiplyPoint3x4(worldTop).y, bottom, 0f);
+    }
+
+    public override Color GetLiquidColor()
+    {
+        float total = Total;
+        if (total <= 0.01f) return Color.white;
+
+        Color c = Color.clear;
+        foreach (var kv in contents)
+        {
+            c += kv.Key.liquidColor * (kv.Value / total);
+        }
+
+        return c;
+    }
+
+    public override bool HasLiquidForPour()
+    {
+        return Total > 0.5f;
+    }
+
+    void FindLiquid()
+    {
         if (liquidTransform != null)
         {
-            fullHeight = liquidTransform.localScale.y;
-            bottomY = liquidTransform.localPosition.y - fullHeight / 2f;
+            if (liquidRenderer == null) liquidRenderer = liquidTransform.GetComponent<Renderer>();
+            return;
         }
-        UpdateVisual();
+
+        Renderer[] renderers = GetComponentsInChildren<Renderer>(true);
+        for (int i = 0; i < renderers.Length; i++)
+        {
+            if (renderers[i].transform == transform) continue;
+
+            string n = renderers[i].gameObject.name;
+            bool byName = n == liquidChildName || n.ToLowerInvariant().Contains("liquid");
+            if (!byName) continue;
+
+            liquidTransform = renderers[i].transform;
+            liquidRenderer = renderers[i];
+            return;
+        }
     }
 
-    void Start()
+    void CacheGeometry()
     {
-        _targetRotation = Quaternion.Euler(heldLocalEuler);
-        _targetLocalPosition = heldLocalPosition;
-    }
+        hasGeometry = false;
 
-    void Update()
-    {
-        if (!_hasTarget || transform.parent == null) return;
+        if (liquidTransform == null)
+        {
+            liquidTransform = null;
+            return;
+        }
 
-        transform.localRotation = tiltSpeed > 0f
-            ? Quaternion.Slerp(transform.localRotation, _targetRotation, Time.deltaTime * tiltSpeed)
-            : _targetRotation;
+        if (liquidRenderer == null) liquidRenderer = liquidTransform.GetComponent<Renderer>();
+        if (liquidRenderer == null) return;
 
-        transform.localPosition = Vector3.Lerp(transform.localPosition, _targetLocalPosition, Time.deltaTime * 20f);
+        baseScaleY = liquidTransform.localScale.y;
+        if (Mathf.Abs(baseScaleY) < 0.00001f) baseScaleY = 1f;
+
+        Bounds lb = liquidRenderer.localBounds;
+        float h = lb.size.y;
+        if (h <= 0.00001f)
+        {
+            h = 1f;
+            lb = new Bounds(Vector3.zero, Vector3.one);
+        }
+
+        meshMinY = lb.center.y - h * 0.5f;
+        bottomY = liquidTransform.localPosition.y + meshMinY * baseScaleY;
+        hasGeometry = true;
     }
 
     public bool Add(IngredientData ing, float ml)
@@ -131,54 +213,49 @@ public class Container : Usable
         return Mathf.Clamp01(score);
     }
 
-    public override void OnPrimaryHeld(Container target, float dt)
+    public override void PourTo(Container target, float dt)
     {
-        if (isShaker && Total > 0.5f && !IsShaken)
-        {
-            shakeTimer += dt;
-            _targetLocalPosition = heldLocalPosition + Vector3.up * Mathf.Sin(Time.time * shakeFrequency) * shakeAmplitude;
-            _hasTarget = true;
-
-            if (shakeTimer >= shakeTimeRequired) IsShaken = true;
-            return;
-        }
-
-        _targetRotation = Quaternion.Euler(heldLocalEuler + pourTiltEuler);
-        _targetLocalPosition = heldLocalPosition;
-        _hasTarget = true;
-
         if (target != null) PourInto(target, pourRate * dt);
     }
 
-    public override void OnPrimaryReleased()
+    public void AdvanceShake(float dt)
     {
-        _targetRotation = Quaternion.Euler(heldLocalEuler);
-        _targetLocalPosition = heldLocalPosition;
-        _hasTarget = true;
-    }
+        if (!isShaker || IsShaken || Total <= 0.5f) return;
 
-    public override void OnSecondaryHeld(Container target, float dt)
-    {
-        if (target != null) PourInto(target, pourRate * dt);
+        shakeTimer += dt;
+        if (shakeTimer >= shakeTimeRequired) IsShaken = true;
     }
 
     void UpdateVisual()
     {
         if (liquidTransform == null) return;
+
         float total = Total;
         bool has = total > 0.5f;
         liquidTransform.gameObject.SetActive(has);
         if (!has) return;
 
-        float h = Mathf.Clamp01(total / capacity) * fullHeight;
-        var s = liquidTransform.localScale; s.y = h; liquidTransform.localScale = s;
-        var p = liquidTransform.localPosition; p.y = bottomY + h / 2f; liquidTransform.localPosition = p;
+        float ratio = Mathf.Clamp01(total / capacity);
+
+        Vector3 s = liquidTransform.localScale;
+        s.y = baseScaleY * ratio;
+        liquidTransform.localScale = s;
+
+        Vector3 p = liquidTransform.localPosition;
+        if (hasGeometry)
+        {
+            p.y = bottomY - meshMinY * baseScaleY * ratio;
+        }
+        else
+        {
+            p.y = bottomY + baseScaleY * ratio * 0.5f;
+        }
+        liquidTransform.localPosition = p;
 
         if (liquidRenderer != null)
         {
-            Color c = Color.black;
-            foreach (var kv in contents) c += kv.Key.liquidColor * (kv.Value / total);
-            c.a = 1f;
+            Color c = GetLiquidColor();
+            c.a = 0.9f;
             liquidRenderer.material.color = c;
         }
     }

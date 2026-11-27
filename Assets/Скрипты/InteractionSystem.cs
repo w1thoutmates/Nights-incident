@@ -1,502 +1,356 @@
-using DG.Tweening;
+using System.Collections.Generic;
 using TMPro;
-using Unity.Cinemachine;
 using UnityEngine;
 
+// After Cinemachine so the object and the stream use the camera pose for this frame.
+[DefaultExecutionOrder(150)]
 public class InteractionSystem : MonoBehaviour
 {
-    [Header("Values")]
-    [SerializeField]
-    [Range(1f, 10f)]
-    private float interactionDistance = 3f;
-
-    [SerializeField]
-    [Range(5f, 20f)]
-    private float throwForce = 10f;
-
-    [SerializeField]
-    private KeyCode interactionKeyBind = KeyCode.E;
-
-    [SerializeField]
-    private KeyCode throwKeyBind = KeyCode.G;
-
-    [SerializeField]
-    private KeyCode serveKeyBind = KeyCode.F;
-
-    [SerializeField]
-    private LayerMask interactionLayer;
+    [Header("Interaction")]
+    [SerializeField, Min(0.25f)] private float interactionDistance = 3f;
+    [SerializeField, Min(0.25f)] private float pourDistance = 1.6f;
+    [SerializeField, Range(0f, 0.06f)] private float rimAimRadius = 0.028f;
+    [SerializeField, Min(0f)] private float throwForce = 6f;
+    [SerializeField] private KeyCode interactionKeyBind = KeyCode.E;
+    [SerializeField] private KeyCode throwKeyBind = KeyCode.G;
+    [SerializeField] private KeyCode serveKeyBind = KeyCode.F;
+    [SerializeField] private LayerMask interactionLayer;
 
     [Header("References")]
-    [SerializeField]
-    private Camera playerCamera;
+    [SerializeField] private Camera playerCamera;
+    [SerializeField] private TextMeshProUGUI interactionText;
+    [SerializeField] private AudioSource source;
+    [SerializeField] private PourStreamVisual pourStream;
+    [SerializeField] private FloatingItemMotion itemMotion = new FloatingItemMotion();
 
-    [SerializeField]
-    private Transform heldPoint;
-
-    [SerializeField]
-    private TextMeshProUGUI interactionText;
-
-    [SerializeField]
-    private AudioSource source;
-
-    [SerializeField]
-    private Animator armsAnimator;
-
-    [Header("Pickup Camera Animation (DOTween)")]
-    [SerializeField] private float pickupAnimDuration = 0.25f;
-    [SerializeField] private float fovZoomAmount = 5f;
-    [SerializeField] private float placeFovAmount = 3f;
-    [SerializeField] private CinemachineCamera virtualCamera;
-
+    private readonly List<Collider> _heldColliders = new List<Collider>();
+    private readonly RaycastHit[] _aimHits = new RaycastHit[24];
+    private readonly RaycastHit[] _rimHits = new RaycastHit[12];
     private GameObject _heldObject;
-    private bool _canInteract = true;
-    private Rigidbody _heldRb;
-    private Usable _heldUsable;
-    private RigidbodyInterpolation _savedInterpolation = RigidbodyInterpolation.None;
+    private Rigidbody _heldBody;
+    private Usable _heldVessel;
+    private Container _aimedReceiver;
+    private RigidbodyInterpolation _interpolation;
+    private bool _originalKinematic;
+    private bool _originalGravity;
+    private bool _wantPour;
+    private bool _wantShake;
+    private float _throwTime;
+    private bool _chargingThrow;
 
-    private readonly RaycastHit[] _hitBuffer = new RaycastHit[8];
+#if UNITY_EDITOR
+    private bool _debugForcePour;
+    private bool _debugForceShake;
+#endif
 
-    private float _holdTime = 0f;
-    private float _requiredHoldTime = 1f;
-    private bool _isActionTriggered = false;
-
-    private int _startLayerValue;
-    private int _handsLayerValue;
-
-    private float _defaultFov;
-    private Tween _cameraTween;
-
-    private static readonly int HoldingHash = Animator.StringToHash("Holding");
-
-    public bool IsHoldingItem { get { return _heldObject != null; } }
-
-    public bool IsHoldingContainer { get { return _heldUsable is Container; } }
-
+    public bool IsHoldingItem => _heldObject != null;
     private void Start()
     {
-        if (!playerCamera)
-        {
-            playerCamera = Camera.main;
-        }
+        if (!playerCamera) playerCamera = Camera.main;
+        if (!pourStream && !TryGetComponent(out pourStream))
+            pourStream = gameObject.AddComponent<PourStreamVisual>();
+    }
 
-        if (!virtualCamera)
-        {
-            virtualCamera = FindFirstObjectByType<CinemachineCamera>();
-        }
-
-        if (virtualCamera != null)
-        {
-            _defaultFov = virtualCamera.Lens.FieldOfView;
-        }
-        else if (playerCamera != null)
-        {
-            _defaultFov = playerCamera.fieldOfView;
-        }
-
-        _handsLayerValue = LayerMask.NameToLayer("Hands");
+    private void OnDisable()
+    {
+        if (pourStream) pourStream.Hide();
+        ReleaseHeldItem();
+        SetPrompt(string.Empty, false);
     }
 
     private void Update()
     {
-        if (!_canInteract || !playerCamera)
+        if (!playerCamera) return;
+
+        bool hitSomething = CastFromCamera(interactionDistance, out RaycastHit hit);
+        if (!_heldObject)
         {
-            if (interactionText) interactionText.text = "";
+            HandlePickup(hitSomething, hit);
             return;
         }
 
-        if (armsAnimator) armsAnimator.SetBool(HoldingHash, _heldObject != null);
+        Container heldContainer = _heldVessel as Container;
+        bool primary = Input.GetMouseButton(0);
+        bool secondary = Input.GetMouseButton(1);
+        _wantPour = _heldVessel is Bottle ? primary :
+            heldContainer != null && (secondary || (primary && !heldContainer.isShaker));
+        _wantShake = primary && !secondary && heldContainer != null && heldContainer.isShaker;
+#if UNITY_EDITOR
+        _wantPour = !_debugForceShake && (_wantPour || _debugForcePour);
+        _wantShake = !_wantPour && (_wantShake || _debugForceShake);
+#endif
 
-        Ray ray = new Ray(playerCamera.transform.position, playerCamera.transform.forward);
-        RaycastHit hit;
-        bool hasHit = Physics.Raycast(ray, out hit, interactionDistance, interactionLayer);
-
-        if (_heldObject == null)
+        if (hitSomething && hit.collider.CompareTag("PlaceOn"))
         {
-            HandleEmptyHands(hasHit, hit);
-            return;
-        }
-
-        HandleFullHands(hasHit, hit);
-    }
-
-    private void HandleEmptyHands(bool hasHit, RaycastHit hit)
-    {
-        if (!hasHit)
-        {
-            interactionText.text = "";
-            SetCrosshair(false);
-            return;
-        }
-
-        if (hit.collider.CompareTag("Pickable"))
-        {
-            SetCrosshair(true);
-            interactionText.text = "Take the " + hit.collider.name;
-
+            SetPrompt("Press '" + interactionKeyBind + "' to place " + _heldObject.name, true);
             if (Input.GetKeyDown(interactionKeyBind))
             {
-                PickUpObject(GetGrabbable(hit.collider));
-            }
-
-            return;
-        }
-
-        if (hit.collider.CompareTag("Door"))
-        {
-            SetCrosshair(true);
-            interactionText.text = "Press '" + interactionKeyBind + "' to use door";
-
-            if (Input.GetKeyDown(interactionKeyBind))
-            {
-                SimpleDoor door;
-                if (hit.transform.TryGetComponent(out door))
-                {
-                    door.ToggleDoorState();
-                }
-            }
-
-            return;
-        }
-
-        interactionText.text = "";
-        SetCrosshair(false);
-    }
-
-    private void HandleFullHands(bool hasHit, RaycastHit hit)
-    {
-        Container pourTarget = _heldUsable != null ? FindContainerTarget() : null;
-        Customer customer = hasHit ? hit.collider.GetComponentInParent<Customer>() : null;
-
-        if (hasHit && hit.collider.CompareTag("PlaceOn"))
-        {
-            interactionText.text = "Place the " + _heldObject.name;
-            SetCrosshair(true);
-
-            if (Input.GetKeyDown(interactionKeyBind))
-            {
-                PlaceObject(hit);
+                PlaceItem(hit.point);
                 return;
             }
         }
-        else if (customer != null && _heldUsable is Container)
+        else if (hitSomething && heldContainer != null && hit.collider.GetComponentInParent<Customer>() is Customer customer)
         {
-            interactionText.text = "Press '" + serveKeyBind + "' to serve";
-            SetCrosshair(true);
-
-            if (Input.GetKeyDown(serveKeyBind))
+            SetPrompt("Press '" + serveKeyBind + "' to serve", true);
+            if (Input.GetKeyDown(serveKeyBind) && customer.TryServe(heldContainer))
             {
-                TryServe(customer);
+                GameObject served = _heldObject;
+                ReleaseHeldItem();
+                Destroy(served);
                 return;
             }
         }
         else
         {
-            interactionText.text = "Hold 'G' for 1 second to throw\nOR\nPress 'G' to drop " + _heldObject.name;
-
-            if (_heldUsable != null)
-            {
-                interactionText.text += _heldUsable is Container
-                    ? "\nLMB - shake, RMB - pour"
-                    : "\nHold LMB to pour";
-            }
-
-            SetCrosshair(pourTarget != null);
+            string prompt = "Tap '" + throwKeyBind + "' to drop   |   Hold to throw";
+            if (_heldVessel is Bottle) prompt += "\nLMB - pour";
+            if (heldContainer != null) prompt += heldContainer.isShaker
+                ? "\nLMB - shake   |   RMB - pour"
+                : "\nLMB / RMB - pour";
+            SetPrompt(prompt, _aimedReceiver != null);
         }
 
-        if (_heldUsable != null)
+        HandleThrow();
+    }
+
+    private void LateUpdate()
+    {
+        if (!_heldObject || !playerCamera)
         {
-            if (Input.GetMouseButton(0)) _heldUsable.OnPrimaryHeld(pourTarget, Time.deltaTime);
-            if (Input.GetMouseButtonUp(0)) _heldUsable.OnPrimaryReleased();
-            if (Input.GetMouseButton(1)) _heldUsable.OnSecondaryHeld(pourTarget, Time.deltaTime);
+            if (pourStream) pourStream.Hide();
+            return;
         }
 
+        bool pouring = _wantPour && _heldVessel != null &&
+            _heldVessel.VisualPourRate > 0f && _heldVessel.HasLiquidForPour();
+        Container shaker = _heldVessel as Container;
+        bool shaking = _wantShake && shaker != null && shaker.isShaker &&
+            !shaker.IsShaken && shaker.HasLiquidForPour();
+
+        Transform eye = playerCamera.transform;
+        _aimedReceiver = _heldVessel != null ? FindPourTarget(eye) : null;
+        Container receiver = pouring ? _aimedReceiver : null;
+
+        float dt = Time.deltaTime;
+        float flow = itemMotion.Apply(
+            _heldObject.transform, _heldVessel, receiver, playerCamera, pouring, shaking, dt, out bool poseVisible);
+
+        if (shaking && poseVisible) shaker.AdvanceShake(dt);
+        bool received = pourStream && pourStream.ShowPour(_heldVessel, receiver, flow);
+        if (received && receiver != null)
+        {
+            _heldVessel.PourTo(receiver, dt * flow);
+            if (!_heldVessel.HasLiquidForPour()) pourStream.Hide();
+        }
+    }
+
+    private bool CastFromCamera(float distance, out RaycastHit hit)
+    {
+        Transform eye = playerCamera.transform;
+        return Physics.Raycast(eye.position, eye.forward, out hit, distance, interactionLayer, QueryTriggerInteraction.Ignore);
+    }
+
+    private Container FindPourTarget(Transform eye)
+    {
+        bool hasHit = FindWorldHit(eye.position, eye.forward, pourDistance, out RaycastHit direct);
+        Container receiver = hasHit ? GetReceiver(direct.collider) : null;
+        if (receiver != null || rimAimRadius <= 0f) return receiver;
+
+        // On a narrow rim the center ray can miss the collider by a few pixels.
+        // Use a short sphere cast, then check sight to the candidate's actual surface.
+        float distance = hasHit ? Mathf.Min(direct.distance + rimAimRadius, pourDistance) : pourDistance;
+        int count = Physics.SphereCastNonAlloc(eye.position, rimAimRadius, eye.forward, _rimHits,
+            distance, interactionLayer, QueryTriggerInteraction.Ignore);
+        float nearest = float.PositiveInfinity;
+        for (int i = 0; i < count; i++)
+        {
+            RaycastHit hit = _rimHits[i];
+            if (hit.distance >= nearest || hit.distance <= 0f) continue;
+            Container candidate = GetReceiver(hit.collider);
+            if (candidate == null) continue;
+
+            Vector3 toRim = hit.point - eye.position;
+            if (FindWorldHit(eye.position, toRim.normalized, toRim.magnitude + 0.006f, out RaycastHit cover) &&
+                GetReceiver(cover.collider) != candidate) continue;
+
+            receiver = candidate;
+            nearest = hit.distance;
+        }
+        return receiver;
+    }
+
+    private bool FindWorldHit(Vector3 origin, Vector3 direction, float distance, out RaycastHit hit)
+    {
+        int count = Physics.RaycastNonAlloc(origin, direction, _aimHits, distance,
+            Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+        Transform player = playerCamera.transform.root;
+        hit = default;
+        float nearest = float.PositiveInfinity;
+        for (int i = 0; i < count; i++)
+        {
+            RaycastHit candidate = _aimHits[i];
+            if (candidate.distance >= nearest || candidate.collider.transform.IsChildOf(player)) continue;
+            nearest = candidate.distance;
+            hit = candidate;
+        }
+        return hit.collider != null;
+    }
+
+    private Container GetReceiver(Collider collider)
+    {
+        if ((interactionLayer.value & (1 << collider.gameObject.layer)) == 0) return null;
+        Container container = collider.GetComponentInParent<Container>();
+        return container != null && container != _heldVessel && container.isActiveAndEnabled ? container : null;
+    }
+
+    private void HandlePickup(bool hitSomething, RaycastHit hit)
+    {
+        if (hitSomething && hit.collider.CompareTag("Pickable"))
+        {
+            Usable vessel = hit.collider.GetComponentInParent<Usable>();
+            GameObject item = vessel != null ? vessel.gameObject
+                : hit.rigidbody != null ? hit.rigidbody.gameObject : hit.collider.gameObject;
+            SetPrompt("Press '" + interactionKeyBind + "' to take " + item.name, true);
+            if (Input.GetKeyDown(interactionKeyBind)) PickUpItem(item);
+            return;
+        }
+
+        if (hitSomething && hit.collider.CompareTag("Door") &&
+            hit.collider.GetComponentInParent<SimpleDoor>() is SimpleDoor door)
+        {
+            SetPrompt("Press '" + interactionKeyBind + "' to use door", true);
+            if (Input.GetKeyDown(interactionKeyBind)) door.ToggleDoorState();
+            return;
+        }
+
+        SetPrompt(string.Empty, false);
+    }
+
+    private void PickUpItem(GameObject item)
+    {
+        if (!item || !playerCamera) return;
+
+        _heldObject = item;
+        _heldVessel = item.GetComponentInChildren<Usable>();
+        _heldBody = item.GetComponent<Rigidbody>();
+        if (_heldBody)
+        {
+            _interpolation = _heldBody.interpolation;
+            _originalKinematic = _heldBody.isKinematic;
+            _originalGravity = _heldBody.useGravity;
+            if (!_heldBody.isKinematic)
+            {
+                _heldBody.linearVelocity = Vector3.zero;
+                _heldBody.angularVelocity = Vector3.zero;
+            }
+            _heldBody.interpolation = RigidbodyInterpolation.None;
+            _heldBody.isKinematic = true;
+            _heldBody.useGravity = false;
+        }
+
+        item.transform.SetParent(null, true);
+        item.GetComponentsInChildren(false, _heldColliders);
+        for (int i = _heldColliders.Count - 1; i >= 0; i--)
+        {
+            Collider collider = _heldColliders[i];
+            if (collider.enabled) collider.enabled = false;
+            else _heldColliders.RemoveAt(i);
+        }
+
+        itemMotion.Begin(item.transform, playerCamera, playerCamera.transform.root);
+        if (source && R.Instance && R.Instance.takeClip) source.PlayOneShot(R.Instance.takeClip);
+    }
+
+    private void PlaceItem(Vector3 point)
+    {
+        GameObject item = _heldObject;
+        Quaternion rotation = _heldVessel != null ? Quaternion.identity : item.transform.rotation;
+        item.transform.SetPositionAndRotation(point, rotation);
+        item.transform.position += Vector3.up * (point.y - GetVisualBounds(item).min.y);
+        ReleaseHeldItem();
+
+        if (source && R.Instance && R.Instance.placeClip) source.PlayOneShot(R.Instance.placeClip);
+    }
+
+    private void HandleThrow()
+    {
         if (Input.GetKeyDown(throwKeyBind))
         {
-            _holdTime = 0f;
-            _isActionTriggered = false;
+            _chargingThrow = true;
+            _throwTime = 0f;
         }
 
-        if (Input.GetKey(throwKeyBind) && !_isActionTriggered)
-        {
-            _holdTime += Time.deltaTime;
-            if (_holdTime >= _requiredHoldTime)
-            {
-                ThrowHeldObject();
-                _isActionTriggered = true;
-            }
-        }
+        if (!_chargingThrow) return;
 
         if (Input.GetKeyUp(throwKeyBind))
         {
-            if (!_isActionTriggered) DropHeldObject();
-            _holdTime = 0f;
-            _isActionTriggered = false;
+            ReleaseHeldItem();
+            return;
         }
+
+        _throwTime += Time.deltaTime;
+        if (_throwTime < 1f) return;
+
+        Rigidbody thrownBody = _heldBody;
+        ReleaseHeldItem();
+        if (thrownBody && !thrownBody.isKinematic)
+            thrownBody.AddForce(playerCamera.transform.forward * throwForce, ForceMode.Impulse);
     }
 
-    private void PickUpObject(GameObject targetObject)
+    private void ReleaseHeldItem()
     {
-        if (targetObject == null) return;
+        if (pourStream) pourStream.Hide();
+        itemMotion.Release();
 
-        interactionText.text = "";
+        foreach (Collider collider in _heldColliders)
+            if (collider) collider.enabled = true;
+        _heldColliders.Clear();
 
-        if (source && R.Instance && R.Instance.takeClip)
+        if (_heldBody)
         {
-            source.PlayOneShot(R.Instance.takeClip);
-        }
-
-        _startLayerValue = targetObject.layer;
-        PlayPickupCameraEffect();
-        AttachToHand(targetObject);
-    }
-
-    private void AttachToHand(GameObject targetObject)
-    {
-        _heldObject = targetObject;
-        _heldRb = targetObject.GetComponent<Rigidbody>();
-        _heldUsable = targetObject.GetComponentInParent<Usable>();
-        if (_heldUsable == null) _heldUsable = targetObject.GetComponentInChildren<Usable>();
-
-        if (_heldRb != null)
-        {
-            _heldRb.isKinematic = true;
-            _heldRb.useGravity = false;
-            _savedInterpolation = _heldRb.interpolation;
-            _heldRb.interpolation = RigidbodyInterpolation.None;
-        }
-
-        SetCollidersEnabled(targetObject, false);
-
-        if (_handsLayerValue >= 0) SetLayerRecursive(targetObject, _handsLayerValue);
-
-        if (heldPoint == null) return;
-
-        targetObject.transform.SetParent(heldPoint);
-        targetObject.transform.localRotation = _heldUsable != null
-            ? Quaternion.Euler(_heldUsable.heldLocalEuler)
-            : Quaternion.identity;
-        targetObject.transform.localPosition = _heldUsable != null
-            ? _heldUsable.heldLocalPosition
-            : Vector3.zero;
-    }
-
-    private void PlaceObject(RaycastHit hit)
-    {
-        GameObject placed = _heldObject;
-        interactionText.text = "";
-        ReleaseHeldUsable();
-
-        if (source && R.Instance && R.Instance.placeClip)
-        {
-            source.PlayOneShot(R.Instance.placeClip);
-        }
-
-        PlayPlaceCameraEffect();
-
-        SetCollidersEnabled(placed, true);
-        SetLayerRecursive(placed, _startLayerValue);
-        placed.transform.SetParent(null);
-        placed.transform.localRotation = Quaternion.identity;
-
-        if (_heldRb != null)
-        {
-            _heldRb.isKinematic = false;
-            _heldRb.useGravity = true;
-            _heldRb.interpolation = _savedInterpolation;
-        }
-
-        placed.transform.position = hit.point;
-        Physics.SyncTransforms();
-
-        Bounds bounds;
-        if (TryGetWorldBounds(placed, out bounds))
-        {
-            placed.transform.position += Vector3.up * (hit.point.y - bounds.min.y);
+            // Commit the last animated pose before restoring physics interpolation.
+            _heldBody.position = _heldObject.transform.position;
+            _heldBody.rotation = _heldObject.transform.rotation;
+            _heldBody.isKinematic = _originalKinematic;
+            _heldBody.useGravity = _originalGravity;
+            _heldBody.interpolation = _interpolation;
         }
 
         _heldObject = null;
-        _heldRb = null;
+        _heldVessel = null;
+        _aimedReceiver = null;
+        _heldBody = null;
+        _wantPour = _wantShake = _chargingThrow = false;
+#if UNITY_EDITOR
+        _debugForcePour = _debugForceShake = false;
+#endif
     }
 
-    private void ThrowHeldObject()
+    private static Bounds GetVisualBounds(GameObject item)
     {
-        GameObject thrown = _heldObject;
-        ReleaseHeldUsable();
+        Renderer[] renderers = item.GetComponentsInChildren<Renderer>();
+        if (renderers.Length == 0) return new Bounds(item.transform.position, Vector3.zero);
 
-        SetCollidersEnabled(thrown, true);
-        SetLayerRecursive(thrown, _startLayerValue);
-        thrown.transform.SetParent(null);
-
-        if (_heldRb != null)
-        {
-            _heldRb.useGravity = true;
-            _heldRb.isKinematic = false;
-            _heldRb.interpolation = _savedInterpolation;
-
-            if (playerCamera)
-            {
-                _heldRb.AddForce(playerCamera.transform.forward * throwForce, ForceMode.Impulse);
-            }
-        }
-
-        _heldObject = null;
-        _heldRb = null;
-        interactionText.text = "";
-    }
-
-    private void DropHeldObject()
-    {
-        if (_heldObject == null) return;
-
-        GameObject dropped = _heldObject;
-        ReleaseHeldUsable();
-
-        SetCollidersEnabled(dropped, true);
-        SetLayerRecursive(dropped, _startLayerValue);
-        dropped.transform.SetParent(null);
-
-        if (_heldRb != null)
-        {
-            _heldRb.useGravity = true;
-            _heldRb.isKinematic = false;
-            _heldRb.interpolation = _savedInterpolation;
-            _heldRb.linearVelocity = Vector3.zero;
-            _heldRb.angularVelocity = Vector3.zero;
-        }
-
-        _heldObject = null;
-        _heldRb = null;
-        interactionText.text = "";
-    }
-
-    private void ReleaseHeldUsable()
-    {
-        if (_heldUsable == null) return;
-
-        SetCollidersEnabled(_heldUsable.gameObject, true);
-        _heldUsable.OnPrimaryReleased();
-        _heldUsable = null;
-    }
-
-    private Container FindContainerTarget()
-    {
-        Ray ray = new Ray(playerCamera.transform.position, playerCamera.transform.forward);
-        int count = Physics.RaycastNonAlloc(ray, _hitBuffer, interactionDistance, interactionLayer, QueryTriggerInteraction.Ignore);
-
-        float best = float.MaxValue;
-        Container found = null;
-
-        for (int i = 0; i < count; i++)
-        {
-            RaycastHit h = _hitBuffer[i];
-            if (_heldObject != null && h.transform.IsChildOf(_heldObject.transform)) continue;
-
-            if (h.distance < best)
-            {
-                best = h.distance;
-                Container container = h.collider.GetComponentInParent<Container>();
-                if (container != null) found = container;
-            }
-        }
-
-        return found;
-    }
-
-    private void TryServe(Customer customer)
-    {
-        if (_heldUsable is Container glass && customer.TryServe(glass))
-        {
-            Destroy(_heldObject);
-            _heldObject = null;
-            _heldRb = null;
-            _heldUsable = null;
-            interactionText.text = "";
-        }
-    }
-
-    private static GameObject GetGrabbable(Collider col)
-    {
-        Usable usable = col.GetComponentInParent<Usable>();
-        return usable != null ? usable.gameObject : col.gameObject;
-    }
-
-    private static void SetCollidersEnabled(GameObject go, bool enabled)
-    {
-        Collider[] colliders = go.GetComponentsInChildren<Collider>(true);
-        for (int i = 0; i < colliders.Length; i++) colliders[i].enabled = enabled;
-    }
-
-    private static void SetLayerRecursive(GameObject go, int layer)
-    {
-        if (layer < 0) return;
-
-        go.layer = layer;
-        foreach (Transform child in go.transform)
-        {
-            SetLayerRecursive(child.gameObject, layer);
-        }
-    }
-
-    private static bool TryGetWorldBounds(GameObject go, out Bounds bounds)
-    {
-        Renderer[] renderers = go.GetComponentsInChildren<Renderer>();
-        if (renderers.Length == 0)
-        {
-            bounds = new Bounds(go.transform.position, Vector3.zero);
-            return false;
-        }
-
-        bounds = renderers[0].bounds;
+        Bounds bounds = renderers[0].bounds;
         for (int i = 1; i < renderers.Length; i++) bounds.Encapsulate(renderers[i].bounds);
-        return true;
+        return bounds;
     }
 
-    private static void SetCrosshair(bool active)
+    private void SetPrompt(string message, bool crosshairActive)
     {
-        if (CrosshairController.Instance != null) CrosshairController.Instance.UpdateCrosshair(active);
+        if (interactionText) interactionText.text = message;
+        if (CrosshairController.Instance) CrosshairController.Instance.UpdateCrosshair(crosshairActive);
     }
 
-    private void PlayPickupCameraEffect()
+#if UNITY_EDITOR
+    public void DebugHoldItemForTest(GameObject item)
     {
-        _cameraTween?.Kill();
-
-        float targetFov = _defaultFov - fovZoomAmount;
-
-        if (virtualCamera != null)
-        {
-            Sequence pickupSeq = DOTween.Sequence();
-            pickupSeq.Append(DOTween.To(() => virtualCamera.Lens.FieldOfView, x => virtualCamera.Lens.FieldOfView = x, targetFov, pickupAnimDuration * 0.5f).SetEase(Ease.OutQuad));
-            pickupSeq.Append(DOTween.To(() => virtualCamera.Lens.FieldOfView, x => virtualCamera.Lens.FieldOfView = x, _defaultFov, pickupAnimDuration * 0.5f).SetEase(Ease.InQuad));
-            _cameraTween = pickupSeq;
-        }
-        else if (playerCamera != null)
-        {
-            Sequence pickupSeq = DOTween.Sequence();
-            pickupSeq.Append(playerCamera.DOFieldOfView(targetFov, pickupAnimDuration * 0.5f).SetEase(Ease.OutQuad));
-            pickupSeq.Append(playerCamera.DOFieldOfView(_defaultFov, pickupAnimDuration * 0.5f).SetEase(Ease.InQuad));
-            _cameraTween = pickupSeq;
-        }
+        ReleaseHeldItem();
+        PickUpItem(item);
     }
 
-    private void PlayPlaceCameraEffect()
-    {
-        _cameraTween?.Kill();
-
-        float targetFov = _defaultFov + placeFovAmount;
-
-        if (virtualCamera != null)
-        {
-            Sequence seq = DOTween.Sequence();
-            seq.Append(DOTween.To(() => virtualCamera.Lens.FieldOfView, x => virtualCamera.Lens.FieldOfView = x, targetFov, pickupAnimDuration * 0.4f).SetEase(Ease.OutQuad));
-            seq.Append(DOTween.To(() => virtualCamera.Lens.FieldOfView, x => virtualCamera.Lens.FieldOfView = x, _defaultFov, pickupAnimDuration * 0.6f).SetEase(Ease.InQuad));
-            _cameraTween = seq;
-        }
-        else if (playerCamera != null)
-        {
-            Sequence seq = DOTween.Sequence();
-            seq.Append(playerCamera.DOFieldOfView(targetFov, pickupAnimDuration * 0.4f).SetEase(Ease.OutQuad));
-            seq.Append(playerCamera.DOFieldOfView(_defaultFov, pickupAnimDuration * 0.6f).SetEase(Ease.InQuad));
-            _cameraTween = seq;
-        }
-    }
+    public void DebugSetPourForTest(bool active) => _debugForcePour = active;
+    public void DebugSetShakeForTest(bool active) => _debugForceShake = active;
+    public void DebugReleaseForTest() => ReleaseHeldItem();
+#endif
 }

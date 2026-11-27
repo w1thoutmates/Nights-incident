@@ -201,7 +201,7 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: 1, z: -0, w: 0}
   m_LocalPosition: {x: 5.6273274, y: -4.852564, z: 22.635738}
-  m_LocalScale: {x: 0.6, y: 0.6, z: 0.6}
+  m_LocalScale: {x: 0.48, y: 0.48, z: 0.48}
   m_ConstrainProportionsScale: 1
   m_Children:
   - {fileID: 1496730096811229106}
@@ -268,8 +268,10 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: e4c94109e64b65142962b53544c21412, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  heldLocalPosition: {x: 0, y: 0, z: 0}
-  heldLocalEuler: {x: 0, y: 0, z: 0}
+  fitPourSpoutToMesh: 0
+  pourSpoutLocal: {x: 0.0003, y: 1.2635, z: 0}
+  pourSpoutEuler: {x: 0, y: 0, z: 0}
+  pourSpoutRadius: 0.036
+  pourLipInfluence: 0.28
   ingredient: {fileID: 11400000, guid: e552169c4a094963a4a7d816673881d9, type: 2}
   pourRate: 30
-  pourTiltEuler: {x: 70, y: 0, z: 0}

@@ -15,3 +15,4 @@ MonoBehaviour:
   displayName: Champagne
   liquidColor: {r: 0.93, g: 0.88, b: 0.62, a: 1}
   isAlcohol: 1
+  pourViscosity: 0.13

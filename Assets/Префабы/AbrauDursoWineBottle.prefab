@@ -201,7 +201,7 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
   m_LocalPosition: {x: 6.2873273, y: -4.8525643, z: 22.643738}
-  m_LocalScale: {x: 0.67, y: 0.67, z: 0.67}
+  m_LocalScale: {x: 0.56, y: 0.56, z: 0.56}
   m_ConstrainProportionsScale: 1
   m_Children:
   - {fileID: 8876318436596607457}
@@ -269,11 +269,14 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: e4c94109e64b65142962b53544c21412, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  heldLocalPosition: {x: 0, y: 0, z: 0}
-  heldLocalEuler: {x: 0, y: 0, z: 0}
+  fitPourSpoutToMesh: 0
+  pourSpoutLocal: {x: 0, y: 1.1363, z: 0}
+  pourSpoutEuler: {x: 0, y: 0, z: 0}
+  pourSpoutRadius: 0.039
+  pourLipInfluence: 0.28
   ingredient: {fileID: 11400000, guid: 48ce446a930540bfad2131891b9b363b, type: 2}
   pourRate: 30
-  pourTiltEuler: {x: 70, y: 0, z: 0}
+  heldLabelYaw: 0
 --- !u!1 &8627583642375649127
 GameObject:
   m_ObjectHideFlags: 0

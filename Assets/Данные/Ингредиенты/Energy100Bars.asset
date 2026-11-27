@@ -15,3 +15,4 @@ MonoBehaviour:
   displayName: 100 Bars
   liquidColor: {r: 0.78, g: 0.86, b: 0.18, a: 1}
   isAlcohol: 0
+  pourViscosity: 0.18

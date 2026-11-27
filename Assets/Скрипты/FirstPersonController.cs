@@ -37,7 +37,7 @@ using UnityEngine.InputSystem;
        public bool EnableDynamicFOV = true;
        public float DefaultFOV = 60.0f;
        public float SprintFOVModifier = 10.0f;
-       public float ZoomFOV = 40.0f;
+       public float ZoomFOV = 55.0f;
        public float ZoomSpeed = 10.0f;
        private Camera _playerCamera;
        private float _targetFOV;
@@ -76,9 +76,7 @@ using UnityEngine.InputSystem;
        [Header("Cinemachine Zoom")]
        [Tooltip("Ссылка на Cinemachine Virtual Camera")]
        public CinemachineCamera cinemachineCamera;
-       [Tooltip("Камера для рук")]
-       public Camera handsCamera;
-       [Tooltip("Ссылка на InteractionSystem: пока в руке ёмкость, ПКМ не зумит")]
+       [Tooltip("Ссылка на InteractionSystem для отключения зума при удержании предмета")]
        public InteractionSystem interaction;
        private float _defaultLensFOV = 60.0f;
 
@@ -116,9 +114,9 @@ using UnityEngine.InputSystem;
           }
        }
 
-       private bool IsHoldingContainer
+       private bool IsHoldingItem
        {
-          get { return interaction != null && interaction.IsHoldingContainer; }
+          get { return interaction != null && interaction.IsHoldingItem; }
        }
 
        private void Awake()
@@ -154,11 +152,6 @@ using UnityEngine.InputSystem;
            {
                DefaultFOV = cinemachineCamera.Lens.FieldOfView;
                _defaultLensFOV = DefaultFOV;
-           }
-
-           if (handsCamera && cinemachineCamera)
-           {
-               handsCamera.fieldOfView = cinemachineCamera.Lens.FieldOfView;
            }
 
           // reset our timeouts on start
@@ -267,12 +260,14 @@ using UnityEngine.InputSystem;
            }
 
            float targetHeight = _isCrouching ? CrouchHeight : _defaultHeight;
-           _controller.height = Mathf.Lerp(_controller.height, targetHeight, Time.deltaTime * 10f);
+           float oldHeight = _controller.height;
+           _controller.height = Mathf.Lerp(oldHeight, targetHeight, Time.deltaTime * 10f);
+           _controller.center += Vector3.up * ((_controller.height - oldHeight) * 0.5f);
        }
 
        private void HandleZoomAndFOV()
        {
-           bool isAiming = Input.GetMouseButton(1) && !IsHoldingContainer;
+           bool isAiming = Input.GetMouseButton(1) && !IsHoldingItem;
 
            if (CrosshairController.Instance != null && 
                CrosshairController.Instance.EnableCrosshair &&
@@ -318,24 +313,22 @@ using UnityEngine.InputSystem;
 
                cinemachineCamera.Lens.FieldOfView = newFOV;
 
-               if (handsCamera != null)
-               {
-                   handsCamera.fieldOfView = newFOV;
-               }
            }
        }
 
        private void HandleHeadBob()
        {
-           if (!EnableHeadBob || CinemachineCameraTarget == null) return;
+           if (CinemachineCameraTarget == null) return;
 
-           if (_controller.isGrounded && _input.move.magnitude > 0.1f)
+           float eyeHeight = _defaultPosY + _controller.height - _defaultHeight;
+
+           if (EnableHeadBob && _controller.isGrounded && _input.move.magnitude > 0.1f)
            {
                float currentBobSpeed = BobSpeed * (_input.sprint ? 1.5f : 1.0f);
                if (_isCrouching) currentBobSpeed *= 0.6f;
 
                _timer += Time.deltaTime * currentBobSpeed;
-               float newPosY = _defaultPosY + Mathf.Sin(_timer) * BobAmount;
+               float newPosY = eyeHeight + Mathf.Sin(_timer) * BobAmount;
                CinemachineCameraTarget.transform.localPosition = new Vector3(
                    CinemachineCameraTarget.transform.localPosition.x,
                    newPosY,
@@ -346,7 +339,7 @@ using UnityEngine.InputSystem;
            {
                _timer = 0;
                Vector3 localPos = CinemachineCameraTarget.transform.localPosition;
-               localPos.y = Mathf.Lerp(localPos.y, _defaultPosY, Time.deltaTime * 6f);
+               localPos.y = Mathf.Lerp(localPos.y, eyeHeight, Time.deltaTime * 10f);
                CinemachineCameraTarget.transform.localPosition = localPos;
            }
        }

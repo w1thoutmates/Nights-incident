@@ -4,38 +4,31 @@ public class Bottle : Usable
 {
     public IngredientData ingredient;
     public float pourRate = 30f;
-    public Vector3 pourTiltEuler = new Vector3(70f, 0f, 0f);
 
-    public float tiltSpeed = 10f;
+    [Tooltip("Поворот модели вокруг вертикальной оси в руках, чтобы этикетка смотрела на игрока.")]
+    [Range(-180f, 180f)]
+    public float heldLabelYaw = 180f;
 
-    private Quaternion _targetRotation;
-    private bool _hasTarget;
-
-    private void Start()
+    private void Awake()
     {
-        _targetRotation = Quaternion.Euler(heldLocalEuler);
+        CachePourSpoutFromRenderers(0.12f);
     }
 
-    private void Update()
-    {
-        if (!_hasTarget || transform.parent == null) return;
+    public override float VisualPourRate => pourRate;
+    public override float VisualPourViscosity => ingredient != null ? ingredient.pourViscosity : 0.25f;
 
-        transform.localRotation = tiltSpeed > 0f
-            ? Quaternion.Slerp(transform.localRotation, _targetRotation, Time.deltaTime * tiltSpeed)
-            : _targetRotation;
+    public override Color GetLiquidColor()
+    {
+        return ingredient != null ? ingredient.liquidColor : Color.white;
     }
 
-    public override void OnPrimaryHeld(Container target, float dt)
+    public override bool HasLiquidForPour()
     {
-        _targetRotation = Quaternion.Euler(heldLocalEuler + pourTiltEuler);
-        _hasTarget = true;
-
-        if (target != null) target.Add(ingredient, pourRate * dt);
+        return ingredient != null;
     }
 
-    public override void OnPrimaryReleased()
+    public override void PourTo(Container target, float dt)
     {
-        _targetRotation = Quaternion.Euler(heldLocalEuler);
-        _hasTarget = true;
+        if (target != null && ingredient != null) target.Add(ingredient, pourRate * dt);
     }
 }
