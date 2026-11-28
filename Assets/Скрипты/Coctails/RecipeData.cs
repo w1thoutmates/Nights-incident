@@ -20,6 +20,15 @@ public class RecipeData : ScriptableObject
     [Tooltip("Допустимая погрешность по каждому ингредиенту, мл")]
     public float toleranceMl = 5f;
 
+    [Tooltip("Optional dialogue lines for the guest placing this order.")]
+    public DialogueData[] orderDialogue;
+
+    public DialogueData[] GetOrderDialogue()
+    {
+        if (orderDialogue != null && orderDialogue.Length > 0) return orderDialogue;
+        return new[] { new DialogueData { Speaker = Speaker.Unknown, Text = $"{drinkName}, please." } };
+    }
+
     public bool Contains(IngredientData ing)
     {
         foreach (var e in entries)

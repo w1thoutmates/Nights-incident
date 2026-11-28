@@ -100,7 +100,21 @@ using UnityEngine.InputSystem;
        private StarterAssetsInputs _input;
        private GameObject _mainCamera;
 
+       private Customer _dialogueFocus;
        private const float _threshold = 0.01f;
+
+       public void BeginDialogueFocus(Customer customer)
+       {
+           _dialogueFocus = customer;
+           if (_input != null) _input.jump = false;
+           if (CrosshairController.Instance) CrosshairController.Instance.DisableAimMode();
+       }
+
+       public void EndDialogueFocus()
+       {
+           _dialogueFocus = null;
+           if (_input != null) _input.jump = false;
+       }
 
        private bool IsCurrentDeviceMouse
        {
@@ -162,6 +176,7 @@ using UnityEngine.InputSystem;
           if (CinemachineCameraTarget != null)
           {
               _defaultPosY = CinemachineCameraTarget.transform.localPosition.y;
+              _cinemachineTargetPitch = Mathf.DeltaAngle(0f, CinemachineCameraTarget.transform.localEulerAngles.x);
           }
 
           if (interaction == null)
@@ -174,6 +189,12 @@ using UnityEngine.InputSystem;
 
        private void Update()
        {
+          if (_dialogueFocus)
+          {
+              GroundedCheck();
+              return;
+          }
+
           JumpAndGravity();
           GroundedCheck();
           Move();
@@ -184,7 +205,26 @@ using UnityEngine.InputSystem;
 
        private void LateUpdate()
        {
+          if (_dialogueFocus && CinemachineCameraTarget)
+          {
+              UpdateDialogueFocus();
+              return;
+          }
+
           CameraRotation();
+       }
+
+       private void UpdateDialogueFocus()
+       {
+           Transform target = CinemachineCameraTarget.transform;
+           Vector3 offset = _dialogueFocus.FocusPosition - target.position;
+           Vector3 horizontal = Vector3.ProjectOnPlane(offset, Vector3.up);
+           if (horizontal.sqrMagnitude < 0.0001f) return;
+           float blend = 1f - Mathf.Exp(-12f * Time.unscaledDeltaTime);
+           transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(horizontal), blend);
+           float pitch = -Mathf.Atan2(offset.y, horizontal.magnitude) * Mathf.Rad2Deg;
+           _cinemachineTargetPitch = Mathf.Lerp(_cinemachineTargetPitch, Mathf.Clamp(pitch, BottomClamp, TopClamp), blend);
+           target.localRotation = Quaternion.Euler(_cinemachineTargetPitch, 0f, 0f);
        }
 
        private void GroundedCheck()

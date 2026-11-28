@@ -23,6 +23,24 @@ public class SimpleDoor : MonoBehaviour
     private Quaternion closedRot;
     private Quaternion openRot;
     private bool IsOpen = false;
+    private bool _visitorPassage;
+    private bool _openedForVisitor;
+    public bool ReadyForPassage => Quaternion.Angle(transform.localRotation, openRot) < .5f;
+
+    public void BeginVisitorPassage()
+    {
+        _visitorPassage = true;
+        _openedForVisitor = !IsOpen;
+        if (_openedForVisitor) SetOpen(true);
+    }
+
+    public void EndVisitorPassage()
+    {
+        if (!_visitorPassage) return;
+        _visitorPassage = false;
+        if (_openedForVisitor && isActiveAndEnabled) SetOpen(false);
+        _openedForVisitor = false;
+    }
 
     // Start is called once before the first execution of Update after the MonoBehaviour is created
     void Start()
@@ -34,28 +52,26 @@ public class SimpleDoor : MonoBehaviour
 
     public void ToggleDoorState()
     {
-        if (isDoorLocked)
-        {
-            //StartCoroutine(ShowDoorLockedMessageForFewSeconds());
-            return;
-        }
-        
-        StopAllCoroutines();
-        IsOpen = !IsOpen; // Reverse Door state ( if open => close, if close => open) 
+        if (!isDoorLocked && !_visitorPassage) SetOpen(!IsOpen);
+    }
 
+    private void SetOpen(bool open)
+    {
+        StopAllCoroutines();
+        IsOpen = open;
         StartCoroutine(MoveDoor_CO());
     }
-    
+
     private IEnumerator MoveDoor_CO()
     {
         Quaternion targetRot = IsOpen ? openRot : closedRot;
 
-        if(IsOpen && StartOpenSound)
+        if (audioSource && IsOpen && StartOpenSound)
         {
             audioSource.PlayOneShot(StartOpenSound);
         }
 
-        if (MovingSound)
+        if (audioSource && MovingSound)
         {
             audioSource.clip = MovingSound;
             audioSource.loop = true;
@@ -70,14 +86,14 @@ public class SimpleDoor : MonoBehaviour
 
         transform.localRotation = targetRot; // Set final Rotation, just in case 
         
-        if (MovingSound)
+        if (audioSource && MovingSound)
         {
             audioSource.Stop();
         }
 
         AudioClip endSound = IsOpen ? OpenedSound : ClosedSound;
 
-        if (endSound)
+        if (audioSource && endSound)
         {
             if (endSound == OpenedSound) yield break;
             audioSource.PlayOneShot(endSound);

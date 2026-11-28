@@ -9,9 +9,33 @@ public class Bottle : Usable
     [Range(-180f, 180f)]
     public float heldLabelYaw = 180f;
 
+    [SerializeField] private Transform home;
+    public Transform Home => home;
+
+    public bool IsDocked => home && transform.parent == home;
+
+    public void ReturnHome()
+    {
+        if (!home) return;
+        transform.SetParent(home, true);
+        transform.SetPositionAndRotation(home.position, home.rotation);
+        if (!TryGetComponent(out Rigidbody body)) return;
+
+        if (!body.isKinematic)
+        {
+            body.linearVelocity = Vector3.zero;
+            body.angularVelocity = Vector3.zero;
+        }
+        body.isKinematic = true;
+        body.useGravity = false;
+        body.position = home.position;
+        body.rotation = home.rotation;
+    }
+
     private void Awake()
     {
         CachePourSpoutFromRenderers(0.12f);
+        if (home) ReturnHome();
     }
 
     public override float VisualPourRate => pourRate;

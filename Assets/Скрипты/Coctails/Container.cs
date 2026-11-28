@@ -1,3 +1,4 @@
+using System.Text;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -30,6 +31,8 @@ public class Container : Usable
 
     readonly Dictionary<IngredientData, float> contents = new Dictionary<IngredientData, float>();
     float shakeTimer;
+
+    private MaterialPropertyBlock _liquidProperties;
 
     float baseScaleY = 1f;
     float meshMinY = -0.5f;
@@ -90,6 +93,11 @@ public class Container : Usable
     public override bool HasLiquidForPour()
     {
         return Total > 0.5f;
+    }
+
+    public float GetAmount(IngredientData ingredient)
+    {
+        return ingredient && contents.TryGetValue(ingredient, out float ml) ? ml : 0f;
     }
 
     void FindLiquid()
@@ -178,11 +186,27 @@ public class Container : Usable
             contents[key] -= part;
             target.AddInternal(key, part);
         }
-        if (targetWasEmpty) target.IsShaken = IsShaken;
+        target.IsShaken = IsShaken && (targetWasEmpty || target.IsShaken);
+        target.shakeTimer = 0f;
 
         if (Total <= 0.5f) Clear();
         UpdateVisual();
         target.UpdateVisual();
+    }
+
+    public string GetMeasureText()
+    {
+        var text = new StringBuilder();
+        foreach (var entry in contents)
+        {
+            if (entry.Value <= 0.5f) continue;
+            if (text.Length > 0) text.Append("  |  ");
+            text.Append(entry.Key.displayName).Append(' ').Append(Mathf.RoundToInt(entry.Value)).Append(" ml");
+        }
+        if (IsShaken) text.Append("  /  Shaken");
+        else if (isShaker && shakeTimer > 0f)
+            text.Append("  /  Shake ").Append(Mathf.RoundToInt(100f * shakeTimer / shakeTimeRequired)).Append('%');
+        return text.ToString();
     }
 
     public void Clear()
@@ -255,8 +279,12 @@ public class Container : Usable
         if (liquidRenderer != null)
         {
             Color c = GetLiquidColor();
-            c.a = 0.9f;
-            liquidRenderer.material.color = c;
+            c.a = 1f;
+            _liquidProperties ??= new MaterialPropertyBlock();
+            liquidRenderer.GetPropertyBlock(_liquidProperties);
+            _liquidProperties.SetColor("_BaseColor", c);
+            _liquidProperties.SetColor("_EmissionColor", c * .12f);
+            liquidRenderer.SetPropertyBlock(_liquidProperties);
         }
     }
 }

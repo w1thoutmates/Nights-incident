@@ -1,7 +1,6 @@
+using System;
 using System.Collections;
-using NUnit.Framework;
 using TMPro;
-using Unity.VisualScripting;
 using UnityEngine;
 
 public enum Speaker
@@ -11,7 +10,7 @@ public enum Speaker
     Unknown
 }
 
-[System.Serializable]
+[Serializable]
 public class DialogueData
 {
     public int DialogueID;
@@ -23,78 +22,81 @@ public class DialogueData
 
 public class DialogueManager : MonoBehaviour
 {
-    [SerializeField]
     public TextMeshProUGUI subText;
-
-    [SerializeField]
     public AudioClip typingSFX;
-    
-    [SerializeField]
     public bool isDialogueActive;
 
     private Coroutine _activeDialogueRoutine;
 
-    public void StartDialogue(DialogueData[] dialogues, float letterDelay = 0.025f)
+    public void StartDialogue(DialogueData[] dialogues, float letterDelay = 0.025f, Action onComplete = null)
     {
-        if (_activeDialogueRoutine != null)
+        StopDialogue();
+        if (!subText || dialogues == null || !Array.Exists(dialogues, HasText))
         {
-            StopCoroutine(_activeDialogueRoutine);
-            
-            if (GameManager.Instance && GameManager.Instance.audioManager)
-            {
-                GameManager.Instance.audioManager.StopDialogueLoop();
-            }
+            onComplete?.Invoke();
+            return;
         }
-        
-        _activeDialogueRoutine = StartCoroutine(TypeDialogueRoutine(dialogues, letterDelay));
+        _activeDialogueRoutine = StartCoroutine(PlayDialogue(dialogues, letterDelay, onComplete));
     }
 
-    public IEnumerator TypeDialogueRoutine(DialogueData[] dialogues, float letterDelay = 0.025f)
+    public IEnumerator TypeDialogueRoutine(DialogueData[] dialogues, float letterDelay = 0.025f) =>
+        PlayDialogue(dialogues, letterDelay, null);
+
+    private IEnumerator PlayDialogue(DialogueData[] dialogues, float letterDelay, Action onComplete)
     {
+        if (!subText || dialogues == null) yield break;
         isDialogueActive = true;
 
         foreach (DialogueData data in dialogues)
         {
+            if (!HasText(data)) continue;
             subText.text = $"<mark=#000000>{data.Text}</mark>";
-            
+            subText.color = data.TextColor;
             subText.maxVisibleCharacters = 0;
             subText.ForceMeshUpdate();
-            
-            int totalVisibleCharacters = subText.textInfo.characterCount;
 
-            if (GameManager.Instance && GameManager.Instance.audioManager && typingSFX)
+            int totalCharacters = subText.textInfo.characterCount;
+            AudioManager audio = GameManager.Instance ? GameManager.Instance.audioManager : null;
+            if (audio && typingSFX) audio.StartDialogueLoop(typingSFX);
+            yield return null;
+            float elapsed = 0f;
+            while (letterDelay > 0f && subText.maxVisibleCharacters < totalCharacters)
             {
-                GameManager.Instance.audioManager.StartDialogueLoop(typingSFX);
-            }
-
-            for (int i = 0; i < totalVisibleCharacters; i++)
-            {
-                if (Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.Space))
-                {
-                    subText.maxVisibleCharacters = totalVisibleCharacters;
-                    yield return null;
-                    break;
-                }
-
-                subText.maxVisibleCharacters = i;
-                yield return new WaitForSecondsRealtime(letterDelay);
-            }
-            
-            if (GameManager.Instance && GameManager.Instance.audioManager && typingSFX)
-            {
-                GameManager.Instance.audioManager.StopDialogueLoop();
-            }
-
-            while (!Input.GetMouseButton(0) || Input.GetKeyDown(KeyCode.Space))
-            {
+                if (AdvancePressed()) break;
+                elapsed += Time.unscaledDeltaTime;
+                subText.maxVisibleCharacters = Mathf.Min(totalCharacters, Mathf.FloorToInt(elapsed / letterDelay));
                 yield return null;
             }
-            
-            yield return null;
 
-            subText.text = "";
-            isDialogueActive = false;
-            _activeDialogueRoutine = null;
+            subText.maxVisibleCharacters = totalCharacters;
+            if (audio && typingSFX) audio.StopDialogueLoop();
+            yield return null;
+            while (!AdvancePressed()) yield return null;
         }
-    } 
+
+        ClearDialogue();
+        onComplete?.Invoke();
+    }
+
+    public void StopDialogue()
+    {
+        if (_activeDialogueRoutine != null)
+            StopCoroutine(_activeDialogueRoutine);
+        if (isDialogueActive && GameManager.Instance && GameManager.Instance.audioManager)
+            GameManager.Instance.audioManager.StopDialogueLoop();
+        ClearDialogue();
+    }
+
+    private void OnDisable() => StopDialogue();
+
+    private void ClearDialogue()
+    {
+        if (subText) subText.text = string.Empty;
+        isDialogueActive = false;
+        _activeDialogueRoutine = null;
+    }
+
+    private static bool HasText(DialogueData data) => data != null && !string.IsNullOrWhiteSpace(data.Text);
+
+    private static bool AdvancePressed() => Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.Space);
 }

@@ -1,67 +1,312 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 public class CustomerSpawner : MonoBehaviour
 {
-    [Header("Кого сажаем")]
+    public enum OrderStartMode { Nearby, Interact }
+
+    [System.Serializable]
+    public sealed class LoungeSeat
+    {
+        public Transform anchor;
+        public Renderer chair;
+        [Min(0)] public float seatHeight = .55f;
+
+        public bool IsUsable
+        {
+            get
+            {
+                if (!anchor || !anchor.gameObject.activeInHierarchy || !chair ||
+                    !chair.enabled || !chair.gameObject.activeInHierarchy) return false;
+
+                Vector3 seat = anchor.position + Vector3.up * seatHeight;
+                return chair.bounds.Contains(seat);
+            }
+        }
+    }
+
+    [Header("Customers")]
     public Customer[] customerPrefabs;
-
-    [Header("Места за стойкой")]
     public BarSeat[] seats;
-
-    [Header("Рецепты, из которых берётся заказ")]
     public RecipeData[] availableRecipes;
 
-    [Header("Тайминг, секунд")]
+    [Header("Routes")]
+    public SimpleDoor entranceDoor;
+    public Transform[] entryPath;
+    public Transform menuLookTarget;
+    public Transform[] servicePath;
+    public Transform[] loungePath;
+    public LoungeSeat[] loungeSpots;
+    public Transform[] exitPath;
+    public Transform exitDoorApproach;
+    public Transform[] leftDeparturePath;
+    public Transform[] rightDeparturePath;
+
+    [Header("Shift")]
     public float minInterval = 15f;
     public float maxInterval = 30f;
     public bool spawnFirstImmediately = true;
+    [Min(1)] public int maxVisitors = 5;
+    [Min(0)] public float menuPause = 2.5f;
+    [Min(0)] public float minDrinkTime = 28f;
+    [Min(0)] public float maxDrinkTime = 55f;
+    [Min(0)] public float conversationTime = 85f;
+    public OrderStartMode orderStartMode;
+    [Min(0.5f)] public float automaticOrderDistance = 3f;
 
+    private static CustomerSpawner _active;
+    private readonly List<Customer> _visitors = new List<Customer>();
+    private readonly HashSet<Transform> _loungeReservations = new HashSet<Transform>();
+    private readonly Dictionary<Customer, Customer> _visitorPrefabs = new Dictionary<Customer, Customer>();
+    private Customer _traveller;
+    private Customer _activeOrder;
+    private Customer _paymentGuest;
+    private FirstPersonController _bartender;
     private float _timer;
+    private bool _leaveLeft;
+
+    public static bool IsCustomerDialogueActive => _active &&
+        (_active._paymentGuest || (_active._activeOrder && _active._activeOrder.IsOrdering));
+    public static RecipeData ActiveRecipe => _active && _active._activeOrder && _active._activeOrder.CanServe
+        ? _active._activeOrder.order : null;
+    internal bool UsesManualOrder => orderStartMode == OrderStartMode.Interact;
+
+    private void OnEnable()
+    {
+        _active = this;
+        _timer = spawnFirstImmediately ? 1.5f : NextInterval();
+    }
 
     private void Start()
     {
-        _timer = spawnFirstImmediately ? 1.5f : Random.Range(minInterval, maxInterval);
+        _bartender = FindFirstObjectByType<FirstPersonController>();
+    }
+
+    private void OnDisable()
+    {
+        if (_active == this) _active = null;
+        if (_activeOrder) ReleaseOrder(_activeOrder);
+        if (_paymentGuest) EndPaymentDialogue(_paymentGuest, true);
+
+        if (_bartender) _bartender.EndDialogueFocus();
+
+        foreach (Customer customer in _visitors)
+            if (customer) Destroy(customer.gameObject);
+        _visitors.Clear();
+        _visitorPrefabs.Clear();
+        _loungeReservations.Clear();
+        _activeOrder = null;
+        _traveller = null;
     }
 
     private void Update()
     {
-        if (customerPrefabs == null || customerPrefabs.Length == 0) return;
-        if (availableRecipes == null || availableRecipes.Length == 0) return;
-
-        BarSeat seat = GetFreeSeat();
-        if (seat == null) return;
+        if (_paymentGuest)
+        {
+            DialogueManager dialogue = GameManager.Instance ? GameManager.Instance.dialogueManager : null;
+            if (!dialogue || !dialogue.isDialogueActive)
+                EndPaymentDialogue(_paymentGuest, false);
+        }
 
         _timer -= Time.deltaTime;
-        if (_timer > 0f) return;
+        if (_timer > 0f || _traveller || _visitors.Count >= maxVisitors ||
+            entryPath == null || entryPath.Length < 2 || !entryPath[0] ||
+            exitPath == null || exitPath.Length == 0 || (entranceDoor && entranceDoor.isDoorLocked) ||
+            customerPrefabs == null || customerPrefabs.Length == 0 ||
+            availableRecipes == null || availableRecipes.Length == 0)
+            return;
 
-        Spawn(seat);
-        _timer = Random.Range(minInterval, maxInterval);
+        BarSeat seat = GetFreeSeat();
+        if (!seat) return;
+        Customer prefab = PickVisitorPrefab();
+        RecipeData recipe = availableRecipes[Random.Range(0, availableRecipes.Length)];
+        _timer = NextInterval();
+        if (!prefab || !recipe) return;
+
+        Transform entrance = entryPath[0];
+        Customer customer = Instantiate(prefab, entrance.position, entrance.rotation);
+        customer.name = prefab.name;
+        _visitors.Add(customer);
+        ClaimRoute(customer);
+        _visitorPrefabs.Add(customer, prefab);
+        int guestIndex = 0;
+        while (_visitors.Exists(guest => guest != customer && guest && guest.GuestIndex == guestIndex))
+            guestIndex++;
+        customer.BeginVisit(this, seat, recipe, guestIndex);
     }
+
+    internal bool CanBeginOrder(Customer customer, bool automatic)
+    {
+        if (_activeOrder || _paymentGuest || !_bartender || !_bartender.isActiveAndEnabled || !_bartender.Grounded)
+            return false;
+        if (_bartender.interaction && _bartender.interaction.IsHoldingItem) return false;
+        if (GameManager.Instance && GameManager.Instance.dialogueManager &&
+            GameManager.Instance.dialogueManager.isDialogueActive) return false;
+
+        Camera camera = Camera.main;
+        if (!camera) return false;
+        Vector3 offset = customer.FocusPosition - camera.transform.position;
+        if (offset.sqrMagnitude > automaticOrderDistance * automaticOrderDistance) return false;
+        if (Vector3.Dot(customer.transform.forward, -offset) < 0.1f) return false;
+        if (automatic && Vector3.Dot(camera.transform.forward, offset.normalized) < 0.35f) return false;
+        if (Physics.Linecast(camera.transform.position, customer.FocusPosition, out RaycastHit hit,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
+            !hit.collider.transform.IsChildOf(customer.transform))
+            return false;
+        return true;
+    }
+
+    internal bool TryBeginOrder(Customer customer, bool automatic)
+    {
+        if (!CanBeginOrder(customer, automatic)) return false;
+        _activeOrder = customer;
+        customer.BeginOrderDialogue();
+        _bartender.BeginDialogueFocus(customer);
+        DialogueManager dialogue = GameManager.Instance ? GameManager.Instance.dialogueManager : null;
+        if (dialogue && dialogue.subText)
+            dialogue.StartDialogue(customer.order.GetOrderDialogue(), onComplete: () => FinishOrder(customer));
+        else
+            FinishOrder(customer);
+        return true;
+    }
+
+    private void FinishOrder(Customer customer)
+    {
+        if (_activeOrder != customer || !customer) return;
+        if (_bartender) _bartender.EndDialogueFocus();
+        customer.FinishOrderDialogue();
+        if (GameManager.Instance && GameManager.Instance.objectiveManager)
+            GameManager.Instance.objectiveManager.ShowRecipeObjective(customer.order, customer.GuestLabel);
+    }
+
+    internal bool IsPaymentDialogueFor(Customer customer) => _paymentGuest == customer;
+
+    internal void BeginPaymentDialogue(Customer customer, int paid)
+    {
+        DialogueManager dialogue = GameManager.Instance ? GameManager.Instance.dialogueManager : null;
+        if (!dialogue || !dialogue.isActiveAndEnabled || !dialogue.subText) return;
+
+        _paymentGuest = customer;
+        if (_bartender) _bartender.BeginDialogueFocus(customer);
+        string line = paid > 0 ? $"Thanks. I paid ${paid}." : "Thanks. I haven't paid anything.";
+        dialogue.StartDialogue(new[] { new DialogueData { Speaker = Speaker.Unknown, Text = line } },
+            onComplete: () => EndPaymentDialogue(customer, false));
+    }
+
+    private void EndPaymentDialogue(Customer customer, bool stopDialogue)
+    {
+        if (_paymentGuest != customer) return;
+        _paymentGuest = null;
+        if (_bartender) _bartender.EndDialogueFocus();
+        if (stopDialogue && GameManager.Instance && GameManager.Instance.dialogueManager)
+            GameManager.Instance.dialogueManager.StopDialogue();
+    }
+
+    internal void ReleaseOrder(Customer customer)
+    {
+        if (_activeOrder != customer) return;
+        if (customer.IsOrdering)
+        {
+            if (_bartender) _bartender.EndDialogueFocus();
+            if (GameManager.Instance && GameManager.Instance.dialogueManager)
+                GameManager.Instance.dialogueManager.StopDialogue();
+        }
+        if (GameManager.Instance && GameManager.Instance.objectiveManager)
+            GameManager.Instance.objectiveManager.ClearRecipeObjective(customer.order);
+        _activeOrder = null;
+    }
+
+    internal bool ClaimRoute(Customer customer)
+    {
+        if (_traveller && _traveller != customer) return false;
+        _traveller = customer;
+        return true;
+    }
+
+    internal void ReleaseRoute(Customer customer)
+    {
+        if (_traveller == customer) _traveller = null;
+    }
+
+    internal Customer ConversationPartner(Customer guest)
+    {
+        foreach (Customer candidate in _visitors)
+        {
+            if (!candidate || candidate == guest || !candidate.LoungeSpot) continue;
+            if ((candidate.transform.position - guest.transform.position).sqrMagnitude <= 4f) return candidate;
+        }
+        return null;
+    }
+
+    internal LoungeSeat ClaimLoungeSpot(Customer guest, out List<Vector3> route)
+    {
+        route = null;
+        if (loungeSpots == null) return null;
+
+        LoungeSeat chosen = null;
+        float totalWeight = 0f;
+        foreach (LoungeSeat spot in loungeSpots)
+        {
+            if (spot == null || !spot.IsUsable || _loungeReservations.Contains(spot.anchor)) continue;
+            List<Vector3> candidate = guest.FindLoungeRoute(spot, out float length);
+            if (candidate == null) continue;
+
+            float weight = 1f / Mathf.Max(1f, length);
+            totalWeight += weight;
+            if (chosen != null && Random.value * totalWeight >= weight) continue;
+            chosen = spot;
+            route = candidate;
+        }
+
+        if (chosen != null) _loungeReservations.Add(chosen.anchor);
+        return chosen;
+    }
+
+    internal void ReleaseLoungeSpot(Transform spot)
+    {
+        if (spot) _loungeReservations.Remove(spot);
+    }
+
+    internal Transform[] NextDeparturePath()
+    {
+        _leaveLeft = !_leaveLeft;
+        Transform[] path = _leaveLeft ? leftDeparturePath : rightDeparturePath;
+        return path != null && path.Length > 0 ? path : _leaveLeft ? rightDeparturePath : leftDeparturePath;
+    }
+
+    internal void Unregister(Customer customer, Transform loungeSpot)
+    {
+        EndPaymentDialogue(customer, true);
+        ReleaseOrder(customer);
+        ReleaseRoute(customer);
+        ReleaseLoungeSpot(loungeSpot);
+        _visitors.Remove(customer);
+        _visitorPrefabs.Remove(customer);
+    }
+
+    private Customer PickVisitorPrefab()
+    {
+        Customer unused = null;
+        Customer fallback = null;
+        int unusedCount = 0;
+        int count = 0;
+        foreach (Customer prefab in customerPrefabs)
+        {
+            if (!prefab) continue;
+            if (Random.Range(0, ++count) == 0) fallback = prefab;
+            if (!_visitorPrefabs.ContainsValue(prefab) && Random.Range(0, ++unusedCount) == 0)
+                unused = prefab;
+        }
+        return unused ? unused : fallback;
+    }
+
+    private float NextInterval() => Random.Range(minInterval, Mathf.Max(minInterval, maxInterval));
 
     private BarSeat GetFreeSeat()
     {
         if (seats == null) return null;
-
-        for (int i = 0; i < seats.Length; i++)
-        {
-            if (seats[i] != null && seats[i].IsFree) return seats[i];
-        }
-
+        foreach (BarSeat seat in seats)
+            if (seat && seat.IsFree) return seat;
         return null;
-    }
-
-    private void Spawn(BarSeat seat)
-    {
-        Customer prefab = customerPrefabs[Random.Range(0, customerPrefabs.Length)];
-        if (prefab == null) return;
-
-        RecipeData recipe = availableRecipes[Random.Range(0, availableRecipes.Length)];
-
-        Customer customer = Instantiate(prefab, seat.Position, seat.Rotation);
-        customer.Seat = seat;
-        customer.order = recipe;
-        customer.name = "Customer_" + (recipe != null ? recipe.drinkName : "none");
-
-        seat.Occupant = customer;
     }
 }
