@@ -10,7 +10,12 @@ public class CustomerSpawner : MonoBehaviour
     {
         public Transform anchor;
         public Renderer chair;
-        [Min(0)] public float seatHeight = .55f;
+        [Min(0), Tooltip("Height from the anchor to the cushion in chair-local units.")]
+        public float seatHeight = .55f;
+        public Transform approach;
+        public Transform conversationTable;
+
+        public float WorldSeatHeight => chair.transform.TransformVector(Vector3.up * seatHeight).y;
 
         public bool IsUsable
         {
@@ -19,7 +24,7 @@ public class CustomerSpawner : MonoBehaviour
                 if (!anchor || !anchor.gameObject.activeInHierarchy || !chair ||
                     !chair.enabled || !chair.gameObject.activeInHierarchy) return false;
 
-                Vector3 seat = anchor.position + Vector3.up * seatHeight;
+                Vector3 seat = anchor.position + Vector3.up * WorldSeatHeight;
                 return chair.bounds.Contains(seat);
             }
         }
@@ -58,6 +63,12 @@ public class CustomerSpawner : MonoBehaviour
     private readonly List<Customer> _visitors = new List<Customer>();
     private readonly HashSet<Transform> _loungeReservations = new HashSet<Transform>();
     private readonly Dictionary<Customer, Customer> _visitorPrefabs = new Dictionary<Customer, Customer>();
+    private readonly HashSet<Customer> _plannedGuestsInside = new HashSet<Customer>();
+    private ShiftPreset.PlannedVisit[] _plannedVisits;
+    private bool _usesShiftSchedule;
+    private int _nextVisit;
+    private int _serviceLimit;
+    private int _plannedArrivalInterval;
     private Customer _traveller;
     private Customer _activeOrder;
     private Customer _paymentGuest;
@@ -70,6 +81,43 @@ public class CustomerSpawner : MonoBehaviour
     public static RecipeData ActiveRecipe => _active && _active._activeOrder && _active._activeOrder.CanServe
         ? _active._activeOrder.order : null;
     internal bool UsesManualOrder => orderStartMode == OrderStartMode.Interact;
+
+    internal int CompanyWaitSeconds { get; private set; }
+    internal int ConversationSeconds { get; private set; }
+    internal int PlannedServedCount { get; private set; }
+    internal int PlannedGuestCount => _plannedVisits?.Length ?? 0;
+    internal bool PlannedShiftDrained => _plannedVisits != null && _nextVisit == _plannedVisits.Length &&
+        PlannedServedCount == _plannedVisits.Length && _plannedGuestsInside.Count == 0;
+    internal bool DialogueInProgress => _paymentGuest || (GameManager.Instance &&
+        GameManager.Instance.dialogueManager && GameManager.Instance.dialogueManager.isDialogueActive);
+    internal bool HasVisitorRoutes => entryPath != null && entryPath.Length >= 2 && entryPath[0] &&
+        exitPath != null && exitPath.Length > 0 && seats != null && System.Array.Exists(seats, seat => seat && seat.isActiveAndEnabled);
+
+    private bool ServicePaused => _usesShiftSchedule && (_plannedVisits == null || PlannedServedCount >= _serviceLimit);
+
+    internal void UseShiftSchedule() => _usesShiftSchedule = true;
+
+    internal void PrepareShift(ShiftPreset preset)
+    {
+        _plannedVisits = preset.ResolveVisits();
+        _plannedArrivalInterval = preset.arrivalInterval.value;
+        CompanyWaitSeconds = preset.companyWait.value;
+        ConversationSeconds = preset.conversation.value;
+        _nextVisit = 0;
+        _serviceLimit = 0;
+        PlannedServedCount = 0;
+        _timer = spawnFirstImmediately ? 1.5f : NextInterval();
+    }
+
+    // Stop taking orders at the next story cue, including during the payment dialogue.
+    internal void AllowServiceUntil(int servedGuests) => _serviceLimit = servedGuests;
+
+    internal void MarkServed(Customer customer)
+    {
+        if (_plannedGuestsInside.Contains(customer)) PlannedServedCount++;
+    }
+
+    internal void MarkOutside(Customer customer) => _plannedGuestsInside.Remove(customer);
 
     private void OnEnable()
     {
@@ -93,6 +141,7 @@ public class CustomerSpawner : MonoBehaviour
         foreach (Customer customer in _visitors)
             if (customer) Destroy(customer.gameObject);
         _visitors.Clear();
+        _plannedGuestsInside.Clear();
         _visitorPrefabs.Clear();
         _loungeReservations.Clear();
         _activeOrder = null;
@@ -108,36 +157,55 @@ public class CustomerSpawner : MonoBehaviour
                 EndPaymentDialogue(_paymentGuest, false);
         }
 
+        if (ServicePaused || (_usesShiftSchedule && _nextVisit >= PlannedGuestCount)) return;
+
         _timer -= Time.deltaTime;
-        if (_timer > 0f || _traveller || _visitors.Count >= maxVisitors ||
-            entryPath == null || entryPath.Length < 2 || !entryPath[0] ||
-            exitPath == null || exitPath.Length == 0 || (entranceDoor && entranceDoor.isDoorLocked) ||
-            customerPrefabs == null || customerPrefabs.Length == 0 ||
-            availableRecipes == null || availableRecipes.Length == 0)
-            return;
+        int guestsInside = _usesShiftSchedule ? _plannedGuestsInside.Count : _visitors.Count;
+        if (_timer > 0f || _traveller || guestsInside >= maxVisitors || !HasVisitorRoutes ||
+            (entranceDoor && entranceDoor.isDoorLocked)) return;
 
         BarSeat seat = GetFreeSeat();
         if (!seat) return;
-        Customer prefab = PickVisitorPrefab();
-        RecipeData recipe = availableRecipes[Random.Range(0, availableRecipes.Length)];
-        _timer = NextInterval();
-        if (!prefab || !recipe) return;
 
+        if (_usesShiftSchedule)
+        {
+            ShiftPreset.PlannedVisit visit = _plannedVisits[_nextVisit];
+            SpawnVisitor(seat, visit.Guest, visit.Recipe, _nextVisit, visit.DrinkSeconds);
+            _nextVisit++;
+        }
+        else
+        {
+            if (customerPrefabs == null || customerPrefabs.Length == 0 ||
+                availableRecipes == null || availableRecipes.Length == 0) return;
+
+            Customer prefab = PickVisitorPrefab();
+            RecipeData recipe = availableRecipes[Random.Range(0, availableRecipes.Length)];
+            if (prefab && recipe)
+            {
+                int guestIndex = 0;
+                while (_visitors.Exists(guest => guest && guest.GuestIndex == guestIndex))
+                    guestIndex++;
+                SpawnVisitor(seat, prefab, recipe, guestIndex, null);
+            }
+        }
+        _timer = NextInterval();
+    }
+
+    private void SpawnVisitor(BarSeat seat, Customer prefab, RecipeData recipe, int guestIndex, int? plannedDrinkSeconds)
+    {
         Transform entrance = entryPath[0];
         Customer customer = Instantiate(prefab, entrance.position, entrance.rotation);
         customer.name = prefab.name;
         _visitors.Add(customer);
         ClaimRoute(customer);
-        _visitorPrefabs.Add(customer, prefab);
-        int guestIndex = 0;
-        while (_visitors.Exists(guest => guest != customer && guest && guest.GuestIndex == guestIndex))
-            guestIndex++;
-        customer.BeginVisit(this, seat, recipe, guestIndex);
+        if (plannedDrinkSeconds.HasValue) _plannedGuestsInside.Add(customer);
+        else _visitorPrefabs.Add(customer, prefab);
+        customer.BeginVisit(this, seat, recipe, guestIndex, plannedDrinkSeconds);
     }
 
     internal bool CanBeginOrder(Customer customer, bool automatic)
     {
-        if (_activeOrder || _paymentGuest || !_bartender || !_bartender.isActiveAndEnabled || !_bartender.Grounded)
+        if (ServicePaused || _activeOrder || _paymentGuest || !_bartender || !_bartender.isActiveAndEnabled || !_bartender.Grounded)
             return false;
         if (_bartender.interaction && _bartender.interaction.IsHoldingItem) return false;
         if (GameManager.Instance && GameManager.Instance.dialogueManager &&
@@ -228,12 +296,26 @@ public class CustomerSpawner : MonoBehaviour
         if (_traveller == customer) _traveller = null;
     }
 
+    internal bool HasPotentialCompany(Customer guest)
+    {
+        if (_nextVisit < PlannedGuestCount) return true;
+        foreach (Customer candidate in _plannedGuestsInside)
+            if (candidate && candidate != guest && candidate.CanStillComeToLounge) return true;
+        return false;
+    }
+
     internal Customer ConversationPartner(Customer guest)
     {
         foreach (Customer candidate in _visitors)
         {
-            if (!candidate || candidate == guest || !candidate.LoungeSpot) continue;
-            if ((candidate.transform.position - guest.transform.position).sqrMagnitude <= 4f) return candidate;
+            if (!candidate || candidate == guest || !candidate.LoungeSpot || !candidate.IsOpenToConversation) continue;
+            if (guest.LoungeTable || candidate.LoungeTable)
+            {
+                if (guest.LoungeTable && guest.LoungeTable == candidate.LoungeTable)
+                    return candidate;
+            }
+            else if ((candidate.transform.position - guest.transform.position).sqrMagnitude <= 4f)
+                return candidate;
         }
         return null;
     }
@@ -245,12 +327,22 @@ public class CustomerSpawner : MonoBehaviour
 
         LoungeSeat chosen = null;
         float totalWeight = 0f;
+        bool chosenWithCompany = false;
         foreach (LoungeSeat spot in loungeSpots)
         {
             if (spot == null || !spot.IsUsable || _loungeReservations.Contains(spot.anchor)) continue;
+            bool hasCompany = spot.conversationTable &&
+                _visitors.Exists(visitor => visitor && visitor != guest && visitor.LoungeTable == spot.conversationTable);
+            if (chosenWithCompany && !hasCompany) continue;
             List<Vector3> candidate = guest.FindLoungeRoute(spot, out float length);
             if (candidate == null) continue;
 
+            if (hasCompany && !chosenWithCompany)
+            {
+                chosen = null;
+                totalWeight = 0f;
+                chosenWithCompany = true;
+            }
             float weight = 1f / Mathf.Max(1f, length);
             totalWeight += weight;
             if (chosen != null && Random.value * totalWeight >= weight) continue;
@@ -281,6 +373,7 @@ public class CustomerSpawner : MonoBehaviour
         ReleaseRoute(customer);
         ReleaseLoungeSpot(loungeSpot);
         _visitors.Remove(customer);
+        _plannedGuestsInside.Remove(customer);
         _visitorPrefabs.Remove(customer);
     }
 
@@ -300,13 +393,14 @@ public class CustomerSpawner : MonoBehaviour
         return unused ? unused : fallback;
     }
 
-    private float NextInterval() => Random.Range(minInterval, Mathf.Max(minInterval, maxInterval));
+    private float NextInterval() => _usesShiftSchedule ? _plannedArrivalInterval :
+        Random.Range(minInterval, Mathf.Max(minInterval, maxInterval));
 
     private BarSeat GetFreeSeat()
     {
         if (seats == null) return null;
         foreach (BarSeat seat in seats)
-            if (seat && seat.IsFree) return seat;
+            if (seat && seat.isActiveAndEnabled && seat.IsFree) return seat;
         return null;
     }
 }

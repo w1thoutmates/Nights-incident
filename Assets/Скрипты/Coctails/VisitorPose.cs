@@ -28,6 +28,7 @@ public sealed class VisitorPose : MonoBehaviour
     public bool IsTalking { get; set; }
     public Vector3? LookTarget { get; set; }
     internal VisitorPose DrinkingPartner { get; set; }
+    internal float? ConversationReadySince { get; private set; }
     public bool IsStandingUp => _graph.IsValid() && !IsSeated &&
         (_motion == Motion.SeatedIdle || _motion == Motion.Talk || _motion == Motion.SitDown ||
          (_motion == Motion.StandUp && !Finished(Motion.StandUp)));
@@ -94,7 +95,6 @@ public sealed class VisitorPose : MonoBehaviour
         }
         _clips[(int)Motion.Idle].SetTime(Random.Range(0f, standingIdle.length));
         _clips[(int)Motion.SeatedIdle].SetTime(Random.Range(0f, seatedIdle.length));
-        _clips[(int)Motion.Talk].SetTime(Random.Range(0f, seatedTalk.length));
         _weights[(int)Motion.Idle] = 1f;
 
         // The drinking clip raises the left hand. Leave the seated pose and the free arm on the base layer.
@@ -157,6 +157,11 @@ public sealed class VisitorPose : MonoBehaviour
             next = MoveSpeed > .06f ? Motion.Walk : Motion.Idle;
         }
 
+        if (next != Motion.SeatedIdle && next != Motion.Talk)
+            ConversationReadySince = null;
+        else if (!_sipping && !ConversationReadySince.HasValue)
+            ConversationReadySince = Time.time;
+
         if (next != _motion)
         {
             _motion = next;
@@ -179,6 +184,7 @@ public sealed class VisitorPose : MonoBehaviour
         }
         for (int i = 0; i < _weights.Length; i++)
             _body.SetInputWeight(i, _weights[i] / total);
+        _clips[(int)Motion.Talk].SetSpeed(_weights[(int)Motion.Talk] > 0f ? 1f : 0f);
     }
 
     private bool Finished(Motion motion)
@@ -210,7 +216,8 @@ public sealed class VisitorPose : MonoBehaviour
         {
             _sipClock += dt;
             if (_sipClock >= _nextSip && !IsTalking &&
-                (!DrinkingPartner || !DrinkingPartner.IsFinishingGesture) &&
+                (!DrinkingPartner || (ConversationReadySince.HasValue &&
+                    DrinkingPartner.ConversationReadySince.HasValue && !DrinkingPartner.IsFinishingGesture)) &&
                 (_motion == Motion.SeatedIdle || _motion == Motion.Idle))
             {
                 _sipping = true;

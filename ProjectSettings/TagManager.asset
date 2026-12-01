@@ -8,6 +8,7 @@ TagManager:
   - Pickable
   - PlaceOn
   - Door
+  - Chair
   layers:
   - Default
   - TransparentFX
@@ -17,7 +18,7 @@ TagManager:
   - UI
   - Interact
   - Hands
-  - 
+  - Chair
   - 
   - 
   - 

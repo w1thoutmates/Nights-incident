@@ -1,0 +1,47 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e0f6c6d9cd474c9796a634f5e1cef115, type: 3}
+  m_Name: Shift Day 1
+  m_EditorClassIdentifier: Assembly-CSharp::ShiftPreset
+  menu:
+  - {fileID: 11400000, guid: 36ac6ecc37144f548a9c56c691035a71, type: 2}
+  - {fileID: 11400000, guid: 88553fcbccf04a1baad63770a23e73a8, type: 2}
+  - {fileID: 11400000, guid: e4c1cd8e9acf4c1fbaa10d24e144e576, type: 2}
+  - {fileID: 11400000, guid: 361fcaf7f2cd4310b46e4f262e15336a, type: 2}
+  - {fileID: 11400000, guid: b761f592450640f5b27aa2d4fdbc8eb3, type: 2}
+  arrivalInterval:
+    value: 52
+    randomMin: 45
+    randomMax: 60
+  drinkTime:
+    value: 71
+    randomMin: 60
+    randomMax: 75
+  companyWait:
+    value: 17
+    randomMin: 15
+    randomMax: 20
+  conversation:
+    value: 40
+    randomMin: 30
+    randomMax: 60
+  visits:
+  - guest: {fileID: 648976628592791839, guid: c663394f65ad1ad44a00f94bd91d717a, type: 3}
+    orderMode: 0
+    recipe: {fileID: 11400000, guid: b761f592450640f5b27aa2d4fdbc8eb3, type: 2}
+    overrideDrinkTime: 0
+    drinkSeconds: 24
+  - guest: {fileID: 648976628592791839, guid: 6af98fcafa8b8f84ba234414e4f0af47, type: 3}
+    orderMode: 1
+    recipe: {fileID: 0}
+    overrideDrinkTime: 0
+    drinkSeconds: 24

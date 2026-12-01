@@ -26,6 +26,7 @@ public class SimpleDoor : MonoBehaviour
     private bool _visitorPassage;
     private bool _openedForVisitor;
     public bool ReadyForPassage => Quaternion.Angle(transform.localRotation, openRot) < .5f;
+    internal bool CanToggle => !isDoorLocked && !_visitorPassage;
 
     public void BeginVisitorPassage()
     {
@@ -52,7 +53,7 @@ public class SimpleDoor : MonoBehaviour
 
     public void ToggleDoorState()
     {
-        if (!isDoorLocked && !_visitorPassage) SetOpen(!IsOpen);
+        if (CanToggle) SetOpen(!IsOpen);
     }
 
     private void SetOpen(bool open)

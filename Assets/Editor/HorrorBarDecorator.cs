@@ -14,7 +14,6 @@ public static partial class HorrorBarDecorator
     public const float PendantHeight = 3.12f;
     public const float PilasterSpacing = 2.75f;
     public const int BeamCount = 5;
-    public const int FramesPerWall = 4;
     public const int SconcesPerWall = 2;
     public const int MaxPendantCount = 8;
     public const int TiltedPendantCount = 2;
@@ -233,10 +232,10 @@ public static partial class HorrorBarDecorator
         private readonly Material trim;
         private readonly Material plaster;
         private readonly Material rust;
-        private readonly Material glass;
         private readonly Material enamel;
         private readonly Material bulb;
         private readonly Mesh shade;
+        private readonly WallLampParts wallLamps;
         private bool hasFallenPicture;
 
         public Builder(Transform root, Shader shader, Room room, List<Object> resources)
@@ -258,12 +257,12 @@ public static partial class HorrorBarDecorator
             trim = Finish("Darkened oak trim", new Color(0.14f, 0.079f, 0.052f), 0.02f, 0.23f, wood.mainTexture);
             plaster = Finish("Smoke-stained plaster", new Color(0.53f, 0.49f, 0.40f), 0f, 0.12f, MakePatina("Plaster stains", false));
             rust = Finish("Oxidized iron", new Color(0.41f, 0.24f, 0.155f), 0.36f, 0.29f, plaster.mainTexture);
-            glass = Finish("Smoked glass", new Color(0.08f, 0.12f, 0.14f), 0.15f, 0.90f);
             enamel = Finish("Stained sign enamel", new Color(0.25f, 0.29f, 0.23f), 0.22f, 0.37f, plaster.mainTexture);
             bulb = Finish("Dim amber bulb", new Color(0.91f, 0.54f, 0.22f), 0f, 0.67f);
             bulb.EnableKeyword("_EMISSION");
             bulb.SetColor("_EmissionColor", new Color(0.66f, 0.28f, 0.075f));
             shade = MakeShade();
+            wallLamps = new WallLampParts(shader, resources);
         }
 
         public void Build()
@@ -342,19 +341,16 @@ public static partial class HorrorBarDecorator
                     slots.Add(x);
             }
 
-            int frames = 0;
+            List<float> lampSlots = PickWallLampSlots(index, length, slots.Where(x =>
+                !WallDecorationClips(decor, x, WallLampHeight, 0.10f, new Vector3(0.43f, 0.61f, 0.24f))));
+            foreach (float x in lampSlots)
+                wallLamps.Place(decor, x);
             int sconces = 0;
             for (int i = 0; i < slots.Count; i++)
             {
                 float x = slots[i];
-                int style = index + i;
-                if (frames < FramesPerWall &&
-                    !WallDecorationClips(decor, x, PictureHeight(style), 0.09f, new Vector3(0.68f, 0.82f, 0.18f)))
-                {
-                    Picture(decor, x, style, false);
-                    frames++;
-                }
                 if (sconces < SconcesPerWall && (i + index) % 2 == 0 &&
+                    !lampSlots.Contains(x) &&
                     !WallDecorationClips(decor, x, 2.48f, 0.15f, new Vector3(0.22f, 0.38f, 0.31f)))
                 {
                     Sconce(decor, x);
@@ -368,7 +364,7 @@ public static partial class HorrorBarDecorator
                 {
                     if (WallDecorationClips(decor, x, 0.37f, 0.30f, new Vector3(0.68f, 0.73f, 0.34f)))
                         continue;
-                    Picture(decor, x, 3, true);
+                    FallenPicture(decor, x);
                     hasFallenPicture = true;
                     break;
                 }
@@ -475,26 +471,17 @@ public static partial class HorrorBarDecorator
             }
         }
 
-        private static float PictureHeight(int style) => 1.70f + (style % 2) * 0.14f;
-
-        private void Picture(Transform wall, float x, int style, bool fallen)
+        private void FallenPicture(Transform wall, float x)
         {
-            Transform picture = Group(fallen ? "Fallen picture" : "Hung frame", wall);
-            picture.localPosition = new Vector3(x, fallen ? 0.35f : PictureHeight(style), fallen ? 0.28f : 0.055f);
-            picture.localRotation = Quaternion.Euler(fallen ? -21f : 0f, 0f, fallen ? -4f : (style % 3 - 1) * 8f);
-            bool mirror = style % 3 == 0 && !fallen;
-            Box(mirror ? "Tarnished mirror" : "Faded print", picture, new Vector3(0f, 0f, 0.012f),
-                new Vector3(0.50f, 0.64f, 0.035f), mirror ? glass : enamel);
-            if (!mirror)
-            {
-                Ball("Faded moon", picture, new Vector3(0.11f, 0.14f, 0.028f),
-                    new Vector3(0.092f, 0.092f, 0.007f), plaster);
-                Transform ridge = Box("Hills in faded print", picture, new Vector3(-0.10f, -0.07f, 0.033f),
-                    new Vector3(0.26f, 0.18f, 0.006f), wood);
-                ridge.localRotation = Quaternion.Euler(0f, 0f, 19f);
-                Box("Dark foreground", picture, new Vector3(0f, -0.205f, 0.034f),
-                    new Vector3(0.45f, 0.12f, 0.006f), trim);
-            }
+            Transform picture = Group("Fallen picture", wall);
+            picture.localPosition = new Vector3(x, 0.35f, 0.28f);
+            picture.localRotation = Quaternion.Euler(-21f, 0f, -4f);
+            Box("Faded print", picture, new Vector3(0f, 0f, 0.012f), new Vector3(0.50f, 0.64f, 0.035f), enamel);
+            Ball("Faded moon", picture, new Vector3(0.11f, 0.14f, 0.028f), new Vector3(0.092f, 0.092f, 0.007f), plaster);
+            Transform ridge = Box("Hills in faded print", picture, new Vector3(-0.10f, -0.07f, 0.033f),
+                new Vector3(0.26f, 0.18f, 0.006f), wood);
+            ridge.localRotation = Quaternion.Euler(0f, 0f, 19f);
+            Box("Dark foreground", picture, new Vector3(0f, -0.205f, 0.034f), new Vector3(0.45f, 0.12f, 0.006f), trim);
             Frame(picture, 0.57f, 0.70f, 0.055f, 0.031f, 0.055f);
         }
 

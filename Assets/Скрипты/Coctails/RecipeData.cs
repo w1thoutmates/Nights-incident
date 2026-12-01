@@ -36,6 +36,14 @@ public class RecipeData : ScriptableObject
         return false;
     }
 
+    public float RequiredAmount(IngredientData ingredient)
+    {
+        float total = 0f;
+        foreach (RecipeEntry entry in entries)
+            if (entry?.ingredient == ingredient) total += entry.ml;
+        return total;
+    }
+
     public float TotalMl()
     {
         float t = 0f;

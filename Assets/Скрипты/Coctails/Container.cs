@@ -23,6 +23,8 @@ public class Container : Usable
     [Min(0f)] public float pourInteriorDepth = 0.118f;
 
     public bool IsShaken { get; private set; }
+    public float ShakeProgress => IsShaken ? 1f :
+        shakeTimeRequired > 0f ? Mathf.Clamp01(shakeTimer / shakeTimeRequired) : 0f;
 
     public float Total
     {
@@ -203,9 +205,6 @@ public class Container : Usable
             if (text.Length > 0) text.Append("  |  ");
             text.Append(entry.Key.displayName).Append(' ').Append(Mathf.RoundToInt(entry.Value)).Append(" ml");
         }
-        if (IsShaken) text.Append("  /  Shaken");
-        else if (isShaker && shakeTimer > 0f)
-            text.Append("  /  Shake ").Append(Mathf.RoundToInt(100f * shakeTimer / shakeTimeRequired)).Append('%');
         return text.ToString();
     }
 
@@ -217,6 +216,29 @@ public class Container : Usable
         UpdateVisual();
     }
 
+    public string GetRecipeMismatch(RecipeData recipe)
+    {
+        if (!recipe || recipe.entries == null || recipe.entries.Count == 0) return "Рецепт недоступен";
+        foreach (RecipeEntry entry in recipe.entries)
+        {
+            if (entry == null || !entry.ingredient) return "В рецепте отсутствует ингредиент";
+            float amount = GetAmount(entry.ingredient);
+            string ingredientName = entry.ingredient.displayName;
+            if (amount <= 0f) return $"Добавь {ingredientName}";
+
+            float difference = Mathf.Abs(amount - recipe.RequiredAmount(entry.ingredient));
+            if (difference > recipe.toleranceMl && !Mathf.Approximately(difference, recipe.toleranceMl))
+                return $"Проверь объём: {ingredientName}";
+        }
+
+        foreach (var portion in contents)
+            if (portion.Value > 0f && !recipe.Contains(portion.Key))
+                return $"Лишний ингредиент: {portion.Key.displayName}";
+
+        if (recipe.requiresShake && !IsShaken) return "Встряхни коктейль в шейкере";
+        return null;
+    }
+
     public float Evaluate(RecipeData recipe)
     {
         float need = recipe.TotalMl();
@@ -226,7 +248,7 @@ public class Container : Usable
         foreach (var e in recipe.entries)
         {
             contents.TryGetValue(e.ingredient, out float have);
-            diff += Mathf.Max(0f, Mathf.Abs(have - e.ml) - recipe.toleranceMl);
+            diff += Mathf.Max(0f, Mathf.Abs(have - recipe.RequiredAmount(e.ingredient)) - recipe.toleranceMl);
         }
 
         foreach (var kv in contents)

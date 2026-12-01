@@ -233,14 +233,19 @@ using UnityEngine.InputSystem;
           Grounded = Physics.CheckSphere(spherePosition, GroundedRadius, GroundLayers, QueryTriggerInteraction.Ignore);
        }
 
+       internal Vector2 GetLookDelta()
+       {
+          if (_input == null || _input.look.sqrMagnitude < _threshold) return Vector2.zero;
+          return _input.look * (RotationSpeed * (IsCurrentDeviceMouse ? 1f : Time.deltaTime));
+       }
+
        private void CameraRotation()
        {
-          if (_input.look.sqrMagnitude >= _threshold)
+          Vector2 lookDelta = GetLookDelta();
+          if (lookDelta != Vector2.zero)
           {
-             float deltaTimeMultiplier = IsCurrentDeviceMouse ? 1.0f : Time.deltaTime;
-             
-             _cinemachineTargetPitch += _input.look.y * RotationSpeed * deltaTimeMultiplier;
-             _rotationVelocity = _input.look.x * RotationSpeed * deltaTimeMultiplier;
+             _cinemachineTargetPitch += lookDelta.y;
+             _rotationVelocity = lookDelta.x;
 
              _cinemachineTargetPitch = ClampAngle(_cinemachineTargetPitch, BottomClamp, TopClamp);
 

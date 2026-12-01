@@ -47,7 +47,11 @@ public class Customer : MonoBehaviour
     public string GuestLabel => Seat ? $"Guest {GuestIndex + 1} / {Seat.name}" : $"Guest {GuestIndex + 1}";
     internal Transform LoungeSpot => _phase == VisitPhase.Drinking && _loungeSeat != null && _loungeSeat.IsUsable
         ? _loungeSeat.anchor : null;
+    internal Transform LoungeTable => LoungeSpot ? _loungeSeat.conversationTable : null;
     internal Vector3 SocialFocus => FocusPosition;
+    internal bool CanStillComeToLounge => !_leaving && _phase != VisitPhase.Drinking;
+    internal bool IsOpenToConversation => !_isPlanned || (_spawner.ConversationSeconds > 0 &&
+        (!_conversationUntil.HasValue || Time.time < _conversationUntil.Value));
     public bool IsServed { get; private set; }
     public bool IsOrdering => _spawner && _phase == VisitPhase.Ordering;
     public bool CanStartOrder => _spawner && _spawner.UsesManualOrder &&
@@ -57,17 +61,23 @@ public class Customer : MonoBehaviour
         (eyeTarget ? eyeTarget.position : transform.position + Vector3.up * 1.57f);
 
     private CustomerSpawner _spawner;
+    private bool _isPlanned;
+    private int _plannedDrinkSeconds;
+    private float? _conversationUntil;
+    private bool _leaving;
     private VisitPhase _phase;
     private float _elapsed;
-    private float _drinkingSince;
     private RecipeData _shownOrder;
     private CustomerSpawner.LoungeSeat _loungeSeat;
+    private Chair _occupiedChair;
     private GameObject _servedGlass;
     private SimpleDoor _passageDoor;
 
-    internal void BeginVisit(CustomerSpawner spawner, BarSeat seat, RecipeData recipe, int guestIndex)
+    internal void BeginVisit(CustomerSpawner spawner, BarSeat seat, RecipeData recipe, int guestIndex, int? plannedDrinkSeconds)
     {
         _spawner = spawner;
+        _isPlanned = plannedDrinkSeconds.HasValue;
+        _plannedDrinkSeconds = plannedDrinkSeconds.GetValueOrDefault();
         GuestIndex = guestIndex;
         Seat = seat;
         order = recipe;
@@ -97,6 +107,8 @@ public class Customer : MonoBehaviour
     public bool TryServe(Container glass)
     {
         if (!CanServe || !glass || glass.isShaker || glass.Total < 1f) return false;
+        if (glass.GetRecipeMismatch(order) != null) return false;
+
         float score = glass.Evaluate(order);
         int totalPaid = 0;
         if (score >= minScoreToPay)
@@ -108,7 +120,11 @@ public class Customer : MonoBehaviour
         }
 
         IsServed = true;
-        if (_spawner) _spawner.ReleaseOrder(this);
+        if (_spawner)
+        {
+            _spawner.ReleaseOrder(this);
+            _spawner.MarkServed(this);
+        }
         order = null;
         RefreshLabel();
         if (_spawner) _spawner.BeginPaymentDialogue(this, totalPaid);
@@ -163,12 +179,12 @@ public class Customer : MonoBehaviour
 
         _phase = VisitPhase.WaitingToOrder;
         float deadline = Time.time + patience;
-        yield return new WaitUntil(() => _phase != VisitPhase.WaitingToOrder || Time.time >= deadline);
+        yield return new WaitUntil(() => _phase != VisitPhase.WaitingToOrder || (!_isPlanned && Time.time >= deadline));
         if (_phase != VisitPhase.WaitingToOrder)
         {
             yield return new WaitUntil(() => _phase == VisitPhase.WaitingForDrink);
             deadline = Time.time + patience;
-            yield return new WaitUntil(() => IsServed || Time.time >= deadline);
+            yield return new WaitUntil(() => IsServed || (!_isPlanned && Time.time >= deadline));
             if (!IsServed) _spawner.ReleaseOrder(this);
         }
         order = null;
@@ -188,35 +204,53 @@ public class Customer : MonoBehaviour
             _spawner.ReleaseRoute(this);
 
             _phase = VisitPhase.Drinking;
-            _drinkingSince = Time.time;
+            if (_loungeSeat != null && _loungeSeat.IsUsable)
+            {
+                if (!_loungeSeat.chair.TryGetComponent(out _occupiedChair))
+                    _occupiedChair = _loungeSeat.chair.gameObject.AddComponent<Chair>();
+                _occupiedChair.isChairOccupied = true;
+            }
             if (pose)
             {
                 pose.IsDrinking = true;
                 pose.IsSeated = _loungeSeat != null && _loungeSeat.IsUsable;
-                if (pose.IsSeated) pose.SeatHeight = _loungeSeat.seatHeight;
+                if (pose.IsSeated) pose.SeatHeight = _loungeSeat.WorldSeatHeight;
             }
 
-            float leaveAt = Time.time + Random.Range(_spawner.minDrinkTime, Mathf.Max(_spawner.minDrinkTime, _spawner.maxDrinkTime));
-            bool stayedForConversation = false;
-            while (Time.time < leaveAt)
+            float drinkSeconds = _isPlanned ? _plannedDrinkSeconds :
+                Random.Range(_spawner.minDrinkTime, Mathf.Max(_spawner.minDrinkTime, _spawner.maxDrinkTime));
+            float leaveAt = Time.time + drinkSeconds;
+            float waitUntil = leaveAt + _spawner.CompanyWaitSeconds;
+            while (true)
             {
-                Customer partner = LoungeSpot ? _spawner.ConversationPartner(this) : null;
-                if (partner && !stayedForConversation)
+                float now = Time.time;
+                Transform loungeSpot = LoungeSpot;
+                Customer partner = loungeSpot && IsOpenToConversation ? _spawner.ConversationPartner(this) : null;
+                if (now >= leaveAt && (!_isPlanned || _conversationUntil.HasValue ||
+                    !loungeSpot || !IsOpenToConversation || now >= waitUntil || (!partner && !_spawner.HasPotentialCompany(this))))
+                    break;
+
+                if (partner && !_conversationUntil.HasValue)
                 {
-                    leaveAt = Mathf.Max(leaveAt, Time.time + _spawner.conversationTime);
-                    stayedForConversation = true;
+                    float conversationSeconds = _isPlanned ? _spawner.ConversationSeconds : _spawner.conversationTime;
+                    _conversationUntil = now + conversationSeconds;
+                    leaveAt = Mathf.Max(leaveAt, _conversationUntil.Value);
                 }
                 if (pose)
                 {
                     pose.IsSeated = LoungeSpot != null;
                     pose.LookTarget = partner ? partner.SocialFocus : (Vector3?)null;
                     pose.DrinkingPartner = partner ? partner.pose : null;
-                    pose.IsTalking = partner && ((Mathf.FloorToInt((Time.time - Mathf.Max(_drinkingSince, partner._drinkingSince)) / 5f) & 1) ==
+                    float? readySince = pose.ConversationReadySince;
+                    float? partnerReadySince = partner && partner.pose ? partner.pose.ConversationReadySince : null;
+                    pose.IsTalking = readySince.HasValue && partnerReadySince.HasValue &&
+                        ((Mathf.FloorToInt((Time.time - Mathf.Max(readySince.Value, partnerReadySince.Value)) / 5f) & 1) ==
                         (GuestIndex < partner.GuestIndex ? 0 : 1));
                 }
                 yield return null;
             }
 
+            _leaving = true;
             _phase = VisitPhase.Travelling;
             if (pose)
             {
@@ -228,9 +262,11 @@ public class Customer : MonoBehaviour
                 pose.LookTarget = null;
                 yield return new WaitWhile(() => pose && pose.IsStandingUp);
             }
+            ClearChairOccupancy();
             if (_servedGlass) Destroy(_servedGlass);
         }
 
+        _leaving = true;
         _phase = VisitPhase.Travelling;
         yield return ClaimRoute();
         Transform[] exitPath = _spawner.exitPath;
@@ -239,7 +275,7 @@ public class Customer : MonoBehaviour
         bool leavingChair = false;
         if (_loungeSeat != null)
         {
-            Vector3 approach = ChairApproach(_loungeSeat.anchor.position);
+            Vector3 approach = ChairApproach(_loungeSeat);
             _spawner.ReleaseLoungeSpot(_loungeSeat.anchor);
             _loungeSeat = null;
             leavingChair = (approach - transform.position).sqrMagnitude > .0001f;
@@ -264,6 +300,7 @@ public class Customer : MonoBehaviour
             AddWaypoint(throughDoor, exitPath[i]);
         yield return WalkRoute(throughDoor);
         CloseDoor();
+        if (_isPlanned) _spawner.MarkOutside(this);
         yield return WalkPath(_spawner.NextDeparturePath());
         _spawner.ReleaseRoute(this);
         yield return new WaitWhile(InPlayerView);
@@ -311,8 +348,10 @@ public class Customer : MonoBehaviour
             points.Add(point.position);
     }
 
-    private Vector3 ChairApproach(Vector3 chairPosition)
+    private Vector3 ChairApproach(CustomerSpawner.LoungeSeat spot)
     {
+        if (spot.approach) return spot.approach.position;
+        Vector3 chairPosition = spot.anchor.position;
         Transform[] aisle = _spawner.loungePath;
         if (aisle != null)
         {
@@ -341,8 +380,26 @@ public class Customer : MonoBehaviour
         }
 
         Vector3 chairPosition = spot.anchor.position;
+        if (spot.approach)
+        {
+            Vector3 approach = spot.approach.position;
+            if (!CanWalkBetween(approach, chairPosition, spot.chair.transform, true))
+            {
+                length = float.PositiveInfinity;
+                return null;
+            }
+
+            points.Add(approach);
+            List<Vector3> route = FindShortestRoute(points, out length);
+            if (route != null)
+            {
+                route.Add(chairPosition);
+                length += Vector3.Distance(approach, chairPosition);
+            }
+            return route;
+        }
         bool hasApproach = aisle.Count > 0;
-        if (hasApproach) points.Add(ChairApproach(chairPosition));
+        if (hasApproach) points.Add(ChairApproach(spot));
         points.Add(chairPosition);
         return FindShortestRoute(points, out length, spot.chair.transform, hasApproach);
     }
@@ -476,8 +533,15 @@ public class Customer : MonoBehaviour
         Seat = null;
     }
 
+    private void ClearChairOccupancy()
+    {
+        if (_occupiedChair) _occupiedChair.isChairOccupied = false;
+        _occupiedChair = null;
+    }
+
     private void OnDestroy()
     {
+        ClearChairOccupancy();
         CloseDoor();
         ReleaseSeat();
         if (_spawner) _spawner.Unregister(this, _loungeSeat?.anchor);
