@@ -56,6 +56,7 @@ public class InteractionSystem : MonoBehaviour
 #endif
 
     public bool IsHoldingItem => _heldObject != null;
+    internal bool PhoneControlsLocked { get; set; }
 
     internal IReadOnlyList<Renderer> OutlineRenderers => _outlineRenderers;
 
@@ -85,7 +86,7 @@ public class InteractionSystem : MonoBehaviour
             SetOutlineTarget(null);
             return;
         }
-        if (CustomerSpawner.IsCustomerDialogueActive)
+        if (PhoneControlsLocked || DialogueManager.PlayerIsChoosing || CustomerSpawner.IsCustomerDialogueActive)
         {
             _wantPour = _wantShake = _chargingThrow = false;
             SetOutlineTarget(null);
@@ -265,7 +266,9 @@ public class InteractionSystem : MonoBehaviour
             // Station targets represent actions rather than physical obstacles.
             // A tray with no order lets the same ray reach the counter beneath it.
             BarStation marker = candidate.collider.GetComponent<BarStation>();
-            if ((candidate.collider.isTrigger || marker) && (!marker || !CanUseStationMarker(marker))) continue;
+            if (marker && !CanUseStationMarker(marker)) continue;
+            if (candidate.collider.isTrigger && !marker &&
+                (_heldObject || !candidate.collider.TryGetComponent<CashPayment>(out _))) continue;
 
             hit = candidate;
             nearest = candidate.distance;
@@ -346,6 +349,19 @@ public class InteractionSystem : MonoBehaviour
     private string HandlePickup(RaycastHit hit, bool usePressed, out GameObject target)
     {
         target = null;
+        if (hit.collider.TryGetComponent(out CashPayment payment))
+        {
+            if (usePressed)
+            {
+                payment.Collect();
+                return string.Empty;
+            }
+
+            target = payment.gameObject;
+            string unit = payment.BillCount == 1 ? "bill" : "bills";
+            return UseHint($"Collect ${payment.Amount} ({payment.BillCount} {unit})");
+        }
+
         BarStation station = hit.collider.GetComponentInParent<BarStation>();
         if (station && station.glassTemplate)
         {
@@ -499,6 +515,7 @@ public class InteractionSystem : MonoBehaviour
 
         _heldObject = item;
         _heldVessel = item.GetComponentInChildren<Usable>();
+        if (_heldVessel is Bottle deliveredBottle) deliveredBottle.ReleaseFromDeliveryPoint();
         _heldBody = item.GetComponent<Rigidbody>();
         if (_heldBody)
         {

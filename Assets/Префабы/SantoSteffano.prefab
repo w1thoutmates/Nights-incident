@@ -27,9 +27,9 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1459611480437171065}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: 1, z: -0, w: 0}
+  m_LocalRotation: {x: 0, y: 1, z: 0, w: 0}
   m_LocalPosition: {x: 5.2723274, y: -4.852564, z: 22.63374}
-  m_LocalScale: {x: 0.456, y: 0.456, z: 0.456}
+  m_LocalScale: {x: 0.285, y: 0.285, z: 0.285}
   m_ConstrainProportionsScale: 1
   m_Children:
   - {fileID: 2072512294364512060}
@@ -98,12 +98,14 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   fitPourSpoutToMesh: 0
-  pourSpoutLocal: {x: 0, y: 1.4014, z: 0}
+  pourSpoutLocal: {x: 0, y: 1.4013989, z: 0}
   pourSpoutEuler: {x: 0, y: 0, z: 0}
-  pourSpoutRadius: 0.058
-  pourLipInfluence: 0.28
-  ingredient: {fileID: 11400000, guid: 03c5854209ac4f2db447c3f154a2b9b3, type: 2}
+  pourSpoutRadius: 0.028028008
+  pourLipInfluence: 0.3
+  ingredient: {fileID: 11400000, guid: 48ce446a930540bfad2131891b9b363b, type: 2}
   pourRate: 30
+  heldLabelYaw: 180
+  home: {fileID: 0}
 --- !u!1 &1573610168780337448
 GameObject:
   m_ObjectHideFlags: 0

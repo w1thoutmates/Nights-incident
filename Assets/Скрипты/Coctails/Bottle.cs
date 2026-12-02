@@ -14,6 +14,26 @@ public class Bottle : Usable
 
     public bool IsDocked => home && transform.parent == home;
 
+    private Rigidbody _deliveryBody;
+    private RigidbodyConstraints _deliveryConstraints;
+
+    internal void WaitAtDeliveryPoint()
+    {
+        if (!TryGetComponent(out _deliveryBody)) return;
+        _deliveryBody.position = transform.position;
+        _deliveryConstraints = _deliveryBody.constraints;
+        _deliveryBody.constraints = RigidbodyConstraints.FreezeAll;
+    }
+
+    internal void ReleaseFromDeliveryPoint()
+    {
+        if (!_deliveryBody) return;
+        _deliveryBody.constraints = _deliveryConstraints;
+        _deliveryBody = null;
+    }
+
+    internal void AssignHome(Transform restPose) => home = restPose;
+
     public void ReturnHome()
     {
         if (!home) return;
@@ -53,6 +73,7 @@ public class Bottle : Usable
 
     public override void PourTo(Container target, float dt)
     {
-        if (target != null && ingredient != null) target.Add(ingredient, pourRate * dt);
+        if (!target || !HasLiquidForPour()) return;
+        target.Add(ingredient, pourRate * dt);
     }
 }

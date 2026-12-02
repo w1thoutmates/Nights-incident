@@ -1,0 +1,103 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &6604580197611418043
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 3992125559833885851}
+  - component: {fileID: 4494745274962988445}
+  - component: {fileID: 7991100901752204685}
+  m_Layer: 6
+  m_Name: Cash payment
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &3992125559833885851
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6604580197611418043}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!65 &4494745274962988445
+BoxCollider:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6604580197611418043}
+  m_Material: {fileID: 0}
+  m_IncludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_ExcludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_LayerOverridePriority: 0
+  m_IsTrigger: 1
+  m_ProvidesContacts: 0
+  m_Enabled: 1
+  serializedVersion: 3
+  m_Size: {x: 0.1232, y: 0.036, z: 0.224}
+  m_Center: {x: 0, y: 0.018, z: 0}
+--- !u!114 &7991100901752204685
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6604580197611418043}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2966d77ef91609442b73e0f8133d7b14, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  bills:
+  - value: 100
+    mesh: {fileID: -6757272844869371893, guid: f84c73e4cacf61f4bbe4173e219dbf55, type: 3}
+    materials:
+    - {fileID: 2100000, guid: 0f9bedfbbd4d53e48bd9395caaeb969d, type: 2}
+    - {fileID: 2363777633927298649, guid: 0f9bedfbbd4d53e48bd9395caaeb969d, type: 2}
+    - {fileID: -70310425375289378, guid: 0f9bedfbbd4d53e48bd9395caaeb969d, type: 2}
+  - value: 20
+    mesh: {fileID: 8488646622415066987, guid: f84c73e4cacf61f4bbe4173e219dbf55, type: 3}
+    materials:
+    - {fileID: -4141987629401113206, guid: 0f9bedfbbd4d53e48bd9395caaeb969d, type: 2}
+    - {fileID: 8795506144069245556, guid: 0f9bedfbbd4d53e48bd9395caaeb969d, type: 2}
+    - {fileID: -70310425375289378, guid: 0f9bedfbbd4d53e48bd9395caaeb969d, type: 2}
+  - value: 10
+    mesh: {fileID: 2136183291101733147, guid: f84c73e4cacf61f4bbe4173e219dbf55, type: 3}
+    materials:
+    - {fileID: -7297285896546285613, guid: 0f9bedfbbd4d53e48bd9395caaeb969d, type: 2}
+    - {fileID: -461579421510929126, guid: 0f9bedfbbd4d53e48bd9395caaeb969d, type: 2}
+    - {fileID: -70310425375289378, guid: 0f9bedfbbd4d53e48bd9395caaeb969d, type: 2}
+  - value: 5
+    mesh: {fileID: 2658906888295685974, guid: f84c73e4cacf61f4bbe4173e219dbf55, type: 3}
+    materials:
+    - {fileID: -8783544642602265367, guid: 0f9bedfbbd4d53e48bd9395caaeb969d, type: 2}
+    - {fileID: -7234300494520331108, guid: 0f9bedfbbd4d53e48bd9395caaeb969d, type: 2}
+    - {fileID: -70310425375289378, guid: 0f9bedfbbd4d53e48bd9395caaeb969d, type: 2}
+  - value: 1
+    mesh: {fileID: 3329972562606038386, guid: f84c73e4cacf61f4bbe4173e219dbf55, type: 3}
+    materials:
+    - {fileID: 7573024214826990036, guid: 0f9bedfbbd4d53e48bd9395caaeb969d, type: 2}
+    - {fileID: -8103867455784313120, guid: 0f9bedfbbd4d53e48bd9395caaeb969d, type: 2}
+    - {fileID: -70310425375289378, guid: 0f9bedfbbd4d53e48bd9395caaeb969d, type: 2}
+  registerSound: {fileID: 8300000, guid: f39f9056ab9a48c6a194f2d955a57c19, type: 3}
+  registerVolume: 0.45
+  billWidth: 0.16
+  placementSeconds: 0.22

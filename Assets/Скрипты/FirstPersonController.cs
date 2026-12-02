@@ -103,6 +103,8 @@ using UnityEngine.InputSystem;
        private Customer _dialogueFocus;
        private const float _threshold = 0.01f;
 
+       internal bool PhoneControlsLocked { get; set; }
+
        public void BeginDialogueFocus(Customer customer)
        {
            _dialogueFocus = customer;
@@ -195,6 +197,15 @@ using UnityEngine.InputSystem;
               return;
           }
 
+          if (PhoneControlsLocked || DialogueManager.PlayerIsChoosing)
+          {
+              _input.jump = false;
+              JumpAndGravity();
+              GroundedCheck();
+              _controller.Move(Vector3.up * (_verticalVelocity * Time.deltaTime));
+              return;
+          }
+
           JumpAndGravity();
           GroundedCheck();
           Move();
@@ -211,7 +222,7 @@ using UnityEngine.InputSystem;
               return;
           }
 
-          CameraRotation();
+          if (!PhoneControlsLocked && !DialogueManager.PlayerIsChoosing) CameraRotation();
        }
 
        private void UpdateDialogueFocus()

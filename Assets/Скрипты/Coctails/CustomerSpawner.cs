@@ -34,6 +34,7 @@ public class CustomerSpawner : MonoBehaviour
     public Customer[] customerPrefabs;
     public BarSeat[] seats;
     public RecipeData[] availableRecipes;
+    [SerializeField] private CashPayment cashPaymentPrefab;
 
     [Header("Routes")]
     public SimpleDoor entranceDoor;
@@ -65,6 +66,9 @@ public class CustomerSpawner : MonoBehaviour
     private readonly Dictionary<Customer, Customer> _visitorPrefabs = new Dictionary<Customer, Customer>();
     private readonly HashSet<Customer> _plannedGuestsInside = new HashSet<Customer>();
     private ShiftPreset.PlannedVisit[] _plannedVisits;
+    private List<RecipeData> _shiftMenu;
+    private BarPhone _phone;
+    private readonly HashSet<IngredientData> _availableIngredients = new();
     private bool _usesShiftSchedule;
     private int _nextVisit;
     private int _serviceLimit;
@@ -95,11 +99,16 @@ public class CustomerSpawner : MonoBehaviour
 
     private bool ServicePaused => _usesShiftSchedule && (_plannedVisits == null || PlannedServedCount >= _serviceLimit);
 
-    internal void UseShiftSchedule() => _usesShiftSchedule = true;
+    internal void UseShiftSchedule(BarPhone phone)
+    {
+        _usesShiftSchedule = true;
+        _phone = phone;
+    }
 
     internal void PrepareShift(ShiftPreset preset)
     {
         _plannedVisits = preset.ResolveVisits();
+        _shiftMenu = preset.menu;
         _plannedArrivalInterval = preset.arrivalInterval.value;
         CompanyWaitSeconds = preset.companyWait.value;
         ConversationSeconds = preset.conversation.value;
@@ -150,14 +159,17 @@ public class CustomerSpawner : MonoBehaviour
 
     private void Update()
     {
-        if (_paymentGuest)
+        if (_paymentGuest || (_activeOrder && _activeOrder.IsOrdering))
         {
             DialogueManager dialogue = GameManager.Instance ? GameManager.Instance.dialogueManager : null;
             if (!dialogue || !dialogue.isDialogueActive)
-                EndPaymentDialogue(_paymentGuest, false);
+            {
+                if (_paymentGuest) EndPaymentDialogue(_paymentGuest, false);
+                if (_activeOrder && _activeOrder.IsOrdering) FinishOrder(_activeOrder);
+            }
         }
 
-        if (ServicePaused || (_usesShiftSchedule && _nextVisit >= PlannedGuestCount)) return;
+        if (ServicePaused || (_phone && _phone.BlocksService) || (_usesShiftSchedule && _nextVisit >= PlannedGuestCount)) return;
 
         _timer -= Time.deltaTime;
         int guestsInside = _usesShiftSchedule ? _plannedGuestsInside.Count : _visitors.Count;
@@ -170,7 +182,13 @@ public class CustomerSpawner : MonoBehaviour
         if (_usesShiftSchedule)
         {
             ShiftPreset.PlannedVisit visit = _plannedVisits[_nextVisit];
-            SpawnVisitor(seat, visit.Guest, visit.Recipe, _nextVisit, visit.DrinkSeconds);
+            RecipeData recipe = visit.Recipe ? visit.Recipe : ChooseAvailableRecipe();
+            if (!recipe)
+            {
+                _timer = 1f;
+                return;
+            }
+            SpawnVisitor(seat, visit.Guest, recipe, _nextVisit, visit.DrinkSeconds);
             _nextVisit++;
         }
         else
@@ -189,6 +207,24 @@ public class CustomerSpawner : MonoBehaviour
             }
         }
         _timer = NextInterval();
+    }
+
+    private RecipeData ChooseAvailableRecipe()
+    {
+        if (!_phone || !_phone.isActiveAndEnabled) return _shiftMenu[Random.Range(0, _shiftMenu.Count)];
+        _availableIngredients.Clear();
+        foreach (Bottle bottle in FindObjectsByType<Bottle>(FindObjectsSortMode.None))
+            if (bottle.isActiveAndEnabled && bottle.HasLiquidForPour())
+                _availableIngredients.Add(bottle.ingredient);
+
+        RecipeData choice = null;
+        int candidates = 0;
+        foreach (RecipeData recipe in _shiftMenu)
+        {
+            if (!recipe.entries.TrueForAll(entry => _availableIngredients.Contains(entry.ingredient))) continue;
+            if (Random.Range(0, ++candidates) == 0) choice = recipe;
+        }
+        return choice;
     }
 
     private void SpawnVisitor(BarSeat seat, Customer prefab, RecipeData recipe, int guestIndex, int? plannedDrinkSeconds)
@@ -249,15 +285,19 @@ public class CustomerSpawner : MonoBehaviour
 
     internal bool IsPaymentDialogueFor(Customer customer) => _paymentGuest == customer;
 
-    internal void BeginPaymentDialogue(Customer customer, int paid)
+    internal bool TryPlacePayment(BarSeat seat, int amount)
+    {
+        return seat && seat.TryPlacePayment(cashPaymentPrefab, amount);
+    }
+
+    internal void BeginPaymentDialogue(Customer customer, RecipeData servedRecipe, int paid)
     {
         DialogueManager dialogue = GameManager.Instance ? GameManager.Instance.dialogueManager : null;
         if (!dialogue || !dialogue.isActiveAndEnabled || !dialogue.subText) return;
 
         _paymentGuest = customer;
         if (_bartender) _bartender.BeginDialogueFocus(customer);
-        string line = paid > 0 ? $"Thanks. I paid ${paid}." : "Thanks. I haven't paid anything.";
-        dialogue.StartDialogue(new[] { new DialogueData { Speaker = Speaker.Unknown, Text = line } },
+        dialogue.StartDialogue(servedRecipe.GetPaymentDialogue(paid),
             onComplete: () => EndPaymentDialogue(customer, false));
     }
 

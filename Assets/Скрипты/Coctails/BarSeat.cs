@@ -3,6 +3,23 @@ using UnityEngine;
 public class BarSeat : MonoBehaviour
 {
     public Transform anchor;
+    [SerializeField] private Transform cashPoint;
+
+    private CashPayment _cashPayment;
+
+    internal bool TryPlacePayment(CashPayment prefab, int amount)
+    {
+        if (!prefab || !cashPoint)
+        {
+            Debug.LogError("Assign the cash payment prefab and a cash point on the counter.", this);
+            return false;
+        }
+
+        if (!_cashPayment || !_cashPayment.isActiveAndEnabled)
+            _cashPayment = Instantiate(prefab, cashPoint);
+        _cashPayment.AddPayment(amount);
+        return true;
+    }
 
     public Customer Occupant { get; set; }
 

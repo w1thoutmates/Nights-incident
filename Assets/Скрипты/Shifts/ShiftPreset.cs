@@ -93,9 +93,7 @@ public sealed class ShiftPreset : ScriptableObject
         for (int i = 0; i < visits.Count; i++)
         {
             ShiftVisit visit = visits[i];
-            RecipeData recipe = visit.orderMode == ShiftOrderMode.Random
-                ? menu[Random.Range(0, menu.Count)]
-                : visit.recipe;
+            RecipeData recipe = visit.orderMode == ShiftOrderMode.Fixed ? visit.recipe : null;
             int seconds = visit.overrideDrinkTime ? visit.drinkSeconds : drinkTime.value;
             result[i] = new PlannedVisit(visit.guest, recipe, seconds);
         }

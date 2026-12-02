@@ -25,6 +25,7 @@ public sealed class ShiftManager : MonoBehaviour
     }
 
     [SerializeField] private CustomerSpawner spawner;
+    [SerializeField] private BarPhone phone;
     [SerializeField] private List<Day> days = new List<Day>();
     [Tooltip("Временная клавиша. None отключает её, если закрытие вызывается через TryCloseShift().")]
     [SerializeField] private KeyCode closeShiftKey = KeyCode.Return;
@@ -37,7 +38,7 @@ public sealed class ShiftManager : MonoBehaviour
 
     private void Awake()
     {
-        if (spawner) spawner.UseShiftSchedule();
+        if (spawner) spawner.UseShiftSchedule(phone);
     }
 
     private IEnumerator Start()
@@ -56,22 +57,36 @@ public sealed class ShiftManager : MonoBehaviour
             DayNumber = i + 1;
             spawner.PrepareShift(day.preset);
 
+            if (phone) yield return phone.BeginShift(DayNumber);
             yield return PlayEvents(day, StoryTrigger.BeforeService);
 
             var serviceEvents = day.events
                 .Where(cue => cue.trigger == StoryTrigger.AfterGuestsServed)
-                .OrderBy(cue => cue.servedGuests);
-
-            foreach (StoryCue cue in serviceEvents)
+                .GroupBy(cue => cue.servedGuests)
+                .ToDictionary(group => group.Key, group => group.ToArray());
+            int served = 0;
+            while (served < spawner.PlannedGuestCount)
             {
-                spawner.AllowServiceUntil(cue.servedGuests);
-                yield return new WaitUntil(() => spawner.PlannedServedCount >= cue.servedGuests && !spawner.DialogueInProgress);
-                yield return PlayEvent(cue);
+                int next = spawner.PlannedGuestCount;
+                foreach (int cue in serviceEvents.Keys)
+                    if (cue > served && cue < next) next = cue;
+                if (phone) next = phone.NextGuestCue(served, next);
+                spawner.AllowServiceUntil(next);
+                yield return new WaitUntil(() => spawner.PlannedServedCount >= next && !spawner.DialogueInProgress);
+                if (serviceEvents.TryGetValue(next, out StoryCue[] cues))
+                    foreach (StoryCue cue in cues) yield return PlayEvent(cue);
+                if (phone) yield return phone.PlayMilestone(PhoneCallCue.Trigger.AfterGuestsServed, next);
+                served = next;
             }
 
             spawner.AllowServiceUntil(spawner.PlannedGuestCount);
             yield return new WaitUntil(() => spawner.PlannedShiftDrained && !spawner.DialogueInProgress);
             yield return PlayEvents(day, StoryTrigger.AfterGuestsLeave);
+            if (phone)
+            {
+                yield return phone.PlayMilestone(PhoneCallCue.Trigger.AfterGuestsLeave);
+                phone.FinishShift();
+            }
             ShowCloseObjective();
             CanCloseShift = true;
             yield return new WaitWhile(() => CanCloseShift);
@@ -84,7 +99,7 @@ public sealed class ShiftManager : MonoBehaviour
 
     private void Update()
     {
-        if (CanCloseShift && closeShiftKey != KeyCode.None && Input.GetKeyDown(closeShiftKey))
+        if (CanCloseShift && !(phone && phone.ConsumesInput) && closeShiftKey != KeyCode.None && Input.GetKeyDown(closeShiftKey))
             TryCloseShift();
     }
 

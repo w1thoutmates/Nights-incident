@@ -23,10 +23,20 @@ public class RecipeData : ScriptableObject
     [Tooltip("Optional dialogue lines for the guest placing this order.")]
     public DialogueData[] orderDialogue;
 
+    [Tooltip("Диалог гостя после оплаты. Пустой список использует стандартную реплику с суммой.")]
+    public DialogueData[] paymentDialogue;
+
     public DialogueData[] GetOrderDialogue()
     {
         if (orderDialogue != null && orderDialogue.Length > 0) return orderDialogue;
         return new[] { new DialogueData { Speaker = Speaker.Unknown, Text = $"{drinkName}, please." } };
+    }
+
+    public DialogueData[] GetPaymentDialogue(int paid)
+    {
+        if (paymentDialogue != null && paymentDialogue.Length > 0) return paymentDialogue;
+        string line = paid > 0 ? $"Thanks. I paid ${paid}." : "Thanks. I haven't paid anything.";
+        return new[] { new DialogueData { Speaker = Speaker.Unknown, Text = line } };
     }
 
     public bool Contains(IngredientData ing)

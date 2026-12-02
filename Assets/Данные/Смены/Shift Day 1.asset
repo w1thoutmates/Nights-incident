@@ -13,8 +13,6 @@ MonoBehaviour:
   m_Name: Shift Day 1
   m_EditorClassIdentifier: Assembly-CSharp::ShiftPreset
   menu:
-  - {fileID: 11400000, guid: 36ac6ecc37144f548a9c56c691035a71, type: 2}
-  - {fileID: 11400000, guid: 88553fcbccf04a1baad63770a23e73a8, type: 2}
   - {fileID: 11400000, guid: e4c1cd8e9acf4c1fbaa10d24e144e576, type: 2}
   - {fileID: 11400000, guid: 361fcaf7f2cd4310b46e4f262e15336a, type: 2}
   - {fileID: 11400000, guid: b761f592450640f5b27aa2d4fdbc8eb3, type: 2}

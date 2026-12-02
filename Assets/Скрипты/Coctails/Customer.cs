@@ -8,6 +8,13 @@ using Random = UnityEngine.Random;
 public static class Economy
 {
     public static event Action<int> OnMoneyChanged;
+    public static event Action<int> OnCashCollected;
+
+    internal static void CollectCash(int amount)
+    {
+        Money += amount;
+        OnCashCollected?.Invoke(amount);
+    }
 
     private static int _money;
     public static int Money
@@ -107,17 +114,20 @@ public class Customer : MonoBehaviour
     public bool TryServe(Container glass)
     {
         if (!CanServe || !glass || glass.isShaker || glass.Total < 1f) return false;
-        if (glass.GetRecipeMismatch(order) != null) return false;
+        RecipeData servedRecipe = order;
+        if (glass.GetRecipeMismatch(servedRecipe) != null) return false;
 
-        float score = glass.Evaluate(order);
+        float score = glass.Evaluate(servedRecipe);
         int totalPaid = 0;
         if (score >= minScoreToPay)
         {
-            int pay = Mathf.RoundToInt(order.price * score);
-            int tip = score >= tipScore ? Mathf.RoundToInt(order.price * tipPercent) : 0;
+            int pay = Mathf.RoundToInt(servedRecipe.price * score);
+            int tip = score >= tipScore ? Mathf.RoundToInt(servedRecipe.price * tipPercent) : 0;
             totalPaid = pay + tip;
-            Economy.Money += totalPaid;
         }
+
+        if (totalPaid > 0 && (!_spawner || !_spawner.TryPlacePayment(Seat, totalPaid)))
+            return false;
 
         IsServed = true;
         if (_spawner)
@@ -127,7 +137,7 @@ public class Customer : MonoBehaviour
         }
         order = null;
         RefreshLabel();
-        if (_spawner) _spawner.BeginPaymentDialogue(this, totalPaid);
+        if (_spawner) _spawner.BeginPaymentDialogue(this, servedRecipe, totalPaid);
         else Destroy(gameObject, 1f);
         return true;
     }

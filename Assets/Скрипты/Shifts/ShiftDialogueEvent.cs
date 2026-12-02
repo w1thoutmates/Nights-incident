@@ -15,7 +15,6 @@ public sealed class ShiftDialogueEvent : ShiftStoryEvent
             yield break;
         }
 
-        dialogue.StartDialogue(lines, letterDelay);
-        yield return new WaitWhile(() => dialogue && dialogue.isDialogueActive);
+        yield return dialogue.TypeDialogueRoutine(lines, letterDelay);
     }
 }

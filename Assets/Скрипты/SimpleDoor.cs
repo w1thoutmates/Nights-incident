@@ -1,6 +1,7 @@
 using System.Collections;
 using DG.Tweening;
 using UnityEngine;
+using UnityEngine.Events;
 
 public class SimpleDoor : MonoBehaviour
 {
@@ -12,6 +13,8 @@ public class SimpleDoor : MonoBehaviour
     public bool isDoorLocked = false;
     public string doorLockedMessageText = "";
     public float messageTextShowingDuration = 3f;
+
+    [SerializeField] private UnityEvent onPlayerToggle;
 
     [Header("Audio")]
     public AudioSource audioSource;
@@ -53,7 +56,9 @@ public class SimpleDoor : MonoBehaviour
 
     public void ToggleDoorState()
     {
-        if (CanToggle) SetOpen(!IsOpen);
+        if (!CanToggle) return;
+        SetOpen(!IsOpen);
+        onPlayerToggle?.Invoke();
     }
 
     private void SetOpen(bool open)
