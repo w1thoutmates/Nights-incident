@@ -1,0 +1,58 @@
+Записи для BarScene
+
+Новые записи с Freesound распространяются под CC0 1.0.
+https://creativecommons.org/publicdomain/zero/1.0/
+Использованы общедоступные аудиопревью. Фрагменты обрезаны, сведены в моно и
+выровнены по уровню. Циклы обработаны кроссфейдом, голоса дополнительно приглушены.
+
+Room tone — jmbphilmes, Quiet room tone captured from a small sized kitchen
+https://freesound.org/people/jmbphilmes/sounds/129443/
+Refrigerator — SpliceSound, Residential kitchen roomtone, refrigerator fridge hum.wav
+https://freesound.org/people/SpliceSound/sounds/338115/
+Guest murmur — SpliceSound, Indoor adult murmur, couple.wav
+https://freesound.org/people/SpliceSound/sounds/260124/
+Entrance latch, Entrance close — SpliceSound, Light Hollow Wooden Door Open Close.wav
+https://freesound.org/people/SpliceSound/sounds/153558/
+Hinge, Interior open, Interior close — Breviceps, Creaky Steel and Wood Doors (open + closing)
+https://freesound.org/people/Breviceps/sounds/456816/
+Bin lid open, Bin lid close — cfedorek16, Trash can lid; openclose.wav
+https://freesound.org/people/cfedorek16/sounds/660566/
+Car near — Raclure, Car passing by
+https://freesound.org/people/Raclure/sounds/483607/
+Car far — oikarit, car20.wav
+https://freesound.org/people/oikarit/sounds/663532/
+Car engine loop — AndrewAlexander, car_atspeed_loop.wav
+https://freesound.org/people/AndrewAlexander/sounds/369045/
+Pour into glass — Rudmer_Rotteveel, Water pouring into glass bowl 01
+https://freesound.org/people/Rudmer_Rotteveel/sounds/700352/
+Pour into shaker, Shaker lift, Shaker set — philberts, martini_shake_pour.wav
+https://freesound.org/people/philberts/sounds/71415/
+Mix in shaker — KenRT, Cocktail Shaker.wav
+https://freesound.org/people/KenRT/sounds/319995/
+Glass lift — SpliceSound, Glass cup pick up put down on wood table.wav
+https://freesound.org/people/SpliceSound/sounds/218333/
+Glass lift (стеклянный призвук) — zembacraftworks, Glass Tap
+https://freesound.org/people/zembacraftworks/sounds/427389/
+Glass set 1/2 — kbnevel, Glass_Clink.aif
+https://freesound.org/people/kbnevel/sounds/119839/
+Bottle lift, Bottle set 1/2 — sidequesting, handling wine bottles.wav
+https://freesound.org/people/sidequesting/sounds/580226/
+Empty into sink — giddster, Water, pouring into sink drain
+https://freesound.org/people/giddster/sounds/387954/
+
+Tile step 1–5 — sturmankin, ceramic_10a_startassneakers_walk.wav
+https://freesound.org/people/sturmankin/sounds/272157/
+Carpet step 1–5 — sturmankin, carpet_14a_lightshoes_walk.wav
+https://freesound.org/people/sturmankin/sounds/271929/
+Asphalt step 1–5 — kyles, footsteps shoes walk road asphalt hard.flac
+https://freesound.org/people/kyles/sounds/637556/
+Pavement step 1–4 — NachtmahrTV, Footsteps on concrete
+https://freesound.org/people/NachtmahrTV/sounds/553226/
+Grass step 1–5 — conleec, FOLEY_Footsteps_Grass_001.wav
+https://freesound.org/people/conleec/sounds/149233/
+Soil step 1–5 — SecureSubset, Footsteps - Dirt, Grass, Ground, Nature
+https://freesound.org/people/SecureSubset/sounds/813621/
+Breaker powered loop — logant547, Transformer buzz
+https://freesound.org/people/logant547/sounds/677736/
+Breaker off — MamickaBeeGames, Electric Panel Power Switch Off SFX
+https://freesound.org/people/MamickaBeeGames/sounds/800354/

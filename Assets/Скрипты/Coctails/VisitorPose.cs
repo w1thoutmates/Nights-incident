@@ -27,6 +27,7 @@ public sealed class VisitorPose : MonoBehaviour
     public bool IsDrinking { get; set; }
     public bool IsTalking { get; set; }
     public Vector3? LookTarget { get; set; }
+    internal CustomerSpawner Spawner { private get; set; }
     internal VisitorPose DrinkingPartner { get; set; }
     internal float? ConversationReadySince { get; private set; }
     public bool IsStandingUp => _graph.IsValid() && !IsSeated &&
@@ -57,11 +58,12 @@ public sealed class VisitorPose : MonoBehaviour
     private Motion _motion;
     private float _walkBlend;
     private float _grip;
-    private float _lookYaw;
-    private float _lookPitch;
+    private Vector3 _headForward;
+    private Quaternion _lookOffset = Quaternion.identity;
     private float _sipClock;
     private float _nextSip;
     private bool _sipping;
+    private AudioSource _conversationAudio;
 
     private void Awake()
     {
@@ -77,6 +79,7 @@ public sealed class VisitorPose : MonoBehaviour
         _hand = animator.GetBoneTransform(HumanBodyBones.LeftHand);
         if (!_head || !_hips || !_upperArm || !_forearm || !_hand) return;
 
+        _headForward = _head.InverseTransformDirection(transform.forward);
         Transform finger = animator.GetBoneTransform(HumanBodyBones.LeftMiddleProximal);
         Vector3 palm = finger ? finger.position - _hand.position : _hand.position - _forearm.position;
         _palmToWrist = Quaternion.Inverse(Quaternion.LookRotation(palm, transform.up)) * _hand.rotation;
@@ -122,6 +125,8 @@ public sealed class VisitorPose : MonoBehaviour
         if (!_hand) glass.SetLocalPositionAndRotation(new Vector3(-.2f, 1f, .23f), Quaternion.identity);
     }
 
+    internal void ReleaseGlass() => _glass = null;
+
     private void LateUpdate()
     {
         if (!_graph.IsValid()) return;
@@ -132,8 +137,24 @@ public sealed class VisitorPose : MonoBehaviour
         _visualRoot.localPosition = _rootRest;
         _graph.Evaluate(dt);
         AlignToSeat();
-        LookTowardsPartner(dt, sip);
+        UpdateLook(dt, sip);
         if (_glass) PositionGlass(dt, sip);
+        BarSoundscape audio = BarSoundscape.For(this);
+        if (audio)
+            audio.GuestVoice(transform, EyePosition ?? transform.position, _motion == Motion.Talk &&
+                IsTalking && !_sipping && DrinkingPartner && DrinkingPartner.isActiveAndEnabled,
+                ref _conversationAudio);
+        else if (_conversationAudio && _conversationAudio.isPlaying)
+            StopConversationAudio();
+    }
+
+    private void OnDisable() => StopConversationAudio();
+
+    private void StopConversationAudio()
+    {
+        if (!_conversationAudio) return;
+        _conversationAudio.Stop();
+        _conversationAudio.volume = 0f;
     }
 
     private void UpdateMotion(float dt)
@@ -243,17 +264,32 @@ public sealed class VisitorPose : MonoBehaviour
             : 0f;
     }
 
-    private void LookTowardsPartner(float dt, float sip)
+    private void UpdateLook(float dt, float sip)
     {
-        Vector3 gaze = LookTarget.HasValue
-            ? transform.InverseTransformDirection(LookTarget.Value - _head.position)
-            : Vector3.forward;
-        float yaw = Mathf.Clamp(Mathf.Atan2(gaze.x, gaze.z) * Mathf.Rad2Deg, -65f, 65f);
-        float pitch = Mathf.Clamp(-Mathf.Atan2(gaze.y, new Vector2(gaze.x, gaze.z).magnitude) * Mathf.Rad2Deg, -24f, 24f);
-        _lookYaw = Mathf.MoveTowards(_lookYaw, yaw * (1f - sip), 110f * dt);
-        _lookPitch = Mathf.MoveTowards(_lookPitch, pitch * (1f - sip), 100f * dt);
-        _head.rotation = transform.rotation * Quaternion.Euler(_lookPitch, _lookYaw, 0f) *
-                         Quaternion.Inverse(transform.rotation) * _head.rotation;
+        Quaternion targetOffset = Quaternion.identity;
+        if (Spawner && Spawner.TryGetPlayerLookDirection(transform, EyePosition.Value, out Vector3 direction))
+        {
+            Quaternion facing = GetLookRotation(transform.InverseTransformDirection(direction));
+            // Correct the evaluated head pose so clip motion does not pull the gaze away from the player.
+            Vector3 animatedForward = transform.InverseTransformDirection(_head.TransformDirection(_headForward));
+            targetOffset = Quaternion.FromToRotation(animatedForward, facing * Vector3.forward);
+        }
+        else if (LookTarget.HasValue)
+        {
+            targetOffset = GetLookRotation(transform.InverseTransformDirection(LookTarget.Value - _head.position));
+        }
+
+        targetOffset = Quaternion.Slerp(targetOffset, Quaternion.identity, sip);
+        _lookOffset = Quaternion.RotateTowards(_lookOffset, targetOffset, 110f * dt);
+        _head.rotation = transform.rotation * _lookOffset * Quaternion.Inverse(transform.rotation) * _head.rotation;
+    }
+
+    private static Quaternion GetLookRotation(Vector3 direction)
+    {
+        float yaw = Mathf.Clamp(Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg, -65f, 65f);
+        float horizontalDistance = new Vector2(direction.x, direction.z).magnitude;
+        float pitch = Mathf.Clamp(-Mathf.Atan2(direction.y, horizontalDistance) * Mathf.Rad2Deg, -24f, 24f);
+        return Quaternion.Euler(pitch, yaw, 0f);
     }
 
     private void PositionGlass(float dt, float sip)

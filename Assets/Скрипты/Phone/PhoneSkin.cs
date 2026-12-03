@@ -3,7 +3,7 @@ using UnityEngine;
 
 internal sealed class PhoneSkin : IDisposable
 {
-    internal enum Icon { Call, Chat, Shop, Back, Reject, Bottle, Upgrade, Orders }
+    internal enum Icon { Call, Chat, Shop, Back, Reject, Bottle, Upgrade, Orders, Send }
 
     internal static readonly Color Ink = new Color32(242, 247, 248, 255);
     internal static readonly Color Muted = new Color32(161, 181, 190, 255);
@@ -14,10 +14,12 @@ internal sealed class PhoneSkin : IDisposable
     internal static readonly Color Copper = new Color32(151, 81, 46, 255);
     internal static readonly Color Red = new Color32(172, 49, 62, 255);
 
-    private readonly Sprite[] _icons = new Sprite[8];
+    private readonly Sprite[] _icons = new Sprite[9];
     internal readonly Sprite Rounded;
     internal readonly Sprite Circle;
     internal readonly Sprite Wallpaper;
+    internal readonly Sprite ScreenShape;
+    internal readonly Sprite RingSignal;
 
     internal PhoneSkin()
     {
@@ -26,6 +28,13 @@ internal sealed class PhoneSkin : IDisposable
         Circle = MakeSprite("Phone circular surface", 64, 64,
             (x, y) => WhiteAlpha(Mathf.Sqrt(x * x + y * y) - 30.5f));
         Wallpaper = MakeSprite("Phone wallpaper", 128, 256, WallpaperPixel);
+        ScreenShape = MakeSprite("Phone screen shape", 64, 64,
+            (x, y) => WhiteAlpha(Box(x, y, 0, 0, 31.5f, 31.5f, 24f)), Vector4.one * 26f, readable: true);
+        RingSignal = MakeSprite("Phone ring signal", 48, 32, (x, y) =>
+        {
+            var point = new Vector2(Mathf.Abs(x), y + 13f);
+            return WhiteAlpha(Mathf.Min(Arc(point, 13f), Arc(point, 22f)));
+        });
     }
 
     internal Sprite GetIcon(Icon icon)
@@ -73,6 +82,9 @@ internal sealed class PhoneSkin : IDisposable
                     Mathf.Abs(Mathf.Sqrt(x * x + (y - 10) * (y - 10)) - 9) - 2.4f, 9 - y));
             case Icon.Back:
                 return Mathf.Min(Stroke(x, y, 7, 15, -8, 0, 2.7f), Stroke(x, y, -8, 0, 7, -15, 2.7f));
+            case Icon.Send:
+                return Mathf.Min(Stroke(x, y, 0, -16, 0, 15, 2.7f),
+                    Mathf.Min(Stroke(x, y, -13, 3, 0, 16, 2.7f), Stroke(x, y, 0, 16, 13, 3, 2.7f)));
             case Icon.Bottle:
                 return Mathf.Min(Box(x, y, 0, -7, 11, 15, 4), Box(x, y, 0, 11, 5, 11, 2));
             case Icon.Upgrade:
@@ -101,10 +113,18 @@ internal sealed class PhoneSkin : IDisposable
         return (start - edge * Mathf.Clamp01(Vector2.Dot(start, edge) / edge.sqrMagnitude)).magnitude - radius;
     }
 
+    private static float Arc(Vector2 point, float radius)
+    {
+        var endDirection = new Vector2(0.707107f, 0.707107f);
+        float distance = point.x > point.y ? (point - endDirection * radius).magnitude :
+            Mathf.Abs(point.magnitude - radius);
+        return distance - 1.8f;
+    }
+
     private static Color WhiteAlpha(float distance) => new(1, 1, 1, Mathf.Clamp01(0.5f - distance));
 
     private static Sprite MakeSprite(string name, int width, int height, Func<float, float, Color> pixel,
-        Vector4 border = default)
+        Vector4 border = default, bool readable = false)
     {
         var texture = new Texture2D(width, height, TextureFormat.RGBA32, false)
         {
@@ -117,7 +137,7 @@ internal sealed class PhoneSkin : IDisposable
         for (int x = 0; x < width; x++)
             pixels[y * width + x] = pixel(x + 0.5f - width * 0.5f, y + 0.5f - height * 0.5f);
         texture.SetPixels32(pixels);
-        texture.Apply(false, true);
+        texture.Apply(false, !readable);
         return Sprite.Create(texture, new Rect(0, 0, width, height), new Vector2(0.5f, 0.5f),
             100, 0, SpriteMeshType.FullRect, border);
     }
@@ -128,6 +148,8 @@ internal sealed class PhoneSkin : IDisposable
         DestroySprite(Rounded);
         DestroySprite(Circle);
         DestroySprite(Wallpaper);
+        DestroySprite(ScreenShape);
+        DestroySprite(RingSignal);
     }
 
     private static void DestroySprite(Sprite sprite)

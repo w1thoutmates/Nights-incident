@@ -7,6 +7,16 @@ public sealed class BarStation : MonoBehaviour
     public bool drain;
     public Transform glassPickupPoint;
     public Bottle bottleSlot;
+    [SerializeField, Min(.1f)] private float glassWashSeconds = 1.5f;
+
+    internal float GlassWashSeconds => Mathf.Max(.1f, glassWashSeconds);
+
+    internal bool TryWashGlass(Container glass)
+    {
+        if (!drain || !glass || !glass.TryWash()) return false;
+        Economy.AddEarnings(Random.Range(1, 3));
+        return true;
+    }
 
     public Container TakeGlass()
     {

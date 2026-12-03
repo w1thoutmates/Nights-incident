@@ -29,6 +29,10 @@ public class Car : MonoBehaviour
     private int nextPoint;
     private float restartAt;
     private bool isRunning;
+    private AudioSource engineAudio;
+    private AudioLowPassFilter engineFilter;
+    private bool wheelsMoving;
+    private bool heavyVehicle;
 
     private void Awake()
     {
@@ -37,6 +41,7 @@ public class Car : MonoBehaviour
         body.useGravity = false;
         body.interpolation = RigidbodyInterpolation.Interpolate;
         modelToRoute = Quaternion.Euler(modelRotation);
+        heavyVehicle = gameObject.name.StartsWith("Bus", System.StringComparison.Ordinal);
         PrepareWheels();
     }
 
@@ -112,23 +117,56 @@ public class Car : MonoBehaviour
         }
 
         isRunning = true;
-        RestartRoute();
+        RestartRoute(0);
     }
 
     public void StopCar()
     {
         isRunning = false;
+        StopEngineAudio();
     }
 
-    private void RestartRoute()
+    internal bool PrepareDeparture(int waypoint)
     {
-        routePosition = route[0].position;
-        nextPoint = 1;
-        Quaternion rotation = GetModelRotation(route[1].position - routePosition, route[0].rotation);
+        if (route == null || waypoint < 0 || waypoint >= route.Length - 1) return false;
+        StopCar();
+        RestartRoute(waypoint);
+        return true;
+    }
+
+    internal void ResumeRoute() => isRunning = true;
+
+    private void RestartRoute(int waypoint)
+    {
+        StopEngineAudio();
+        routePosition = route[waypoint].position;
+        nextPoint = waypoint + 1;
+        Quaternion rotation = GetModelRotation(route[nextPoint].position - routePosition, route[waypoint].rotation);
         Vector3 position = routePosition - rotation * roadAnchor;
         transform.SetPositionAndRotation(position, rotation);
         body.position = position;
         body.rotation = rotation;
+    }
+
+    private void OnDisable() => StopEngineAudio();
+
+    private void StopEngineAudio()
+    {
+        wheelsMoving = false;
+        if (engineAudio) engineAudio.Stop();
+    }
+
+    private void LateUpdate()
+    {
+        BarSoundscape audio = BarSoundscape.For(this);
+        if (!audio)
+        {
+            if (engineAudio && engineAudio.isPlaying) engineAudio.Stop();
+            return;
+        }
+
+        Vector3 position = transform.position + transform.rotation * roadAnchor + Vector3.up * .55f;
+        audio.UpdateCarEngine(transform, position, wheelsMoving, heavyVehicle, ref engineAudio, ref engineFilter);
     }
 
     private void FixedUpdate()
@@ -136,18 +174,21 @@ public class Car : MonoBehaviour
         if (!isRunning) return;
         if (nextPoint == route.Length)
         {
+            wheelsMoving = false;
             if (Time.fixedTime >= restartAt)
-                RestartRoute();
+                RestartRoute(0);
             return;
         }
 
         Vector3 target = route[nextPoint].position;
         Quaternion rotation = GetModelRotation(target - routePosition, body.rotation * Quaternion.Inverse(modelToRoute));
         Vector3 nextPosition = Vector3.MoveTowards(routePosition, target, maxSpeed * Time.fixedDeltaTime);
+        float distance = Vector3.Distance(routePosition, nextPosition);
+        wheelsMoving = distance > .0001f;
 
         body.MovePosition(nextPosition - rotation * roadAnchor);
         body.MoveRotation(rotation);
-        RollWheels(Vector3.Distance(routePosition, nextPosition));
+        RollWheels(distance);
         routePosition = nextPosition;
 
         if (nextPosition == target)

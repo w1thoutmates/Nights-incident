@@ -25,8 +25,13 @@ public sealed class BarPhone : MonoBehaviour
     [SerializeField, Min(1)] private float ringSeconds = 16f;
     [SerializeField, Min(0.1f)] private float dialSeconds = 3f;
     [SerializeField, Min(0.1f)] private float bannerSeconds = 4f;
+    [SerializeField, Min(0.1f)] private float replyTypingSeconds = 1.4f;
     [SerializeField] private AudioClip ringtone;
     [SerializeField] private AudioClip ringback;
+    [SerializeField] private AudioClip paymentSound;
+    [SerializeField] private AudioClip notificationSound;
+    [SerializeField] private Sprite callSticker;
+    [SerializeField] private PhoneContact deliveryContact;
     [SerializeField] private Transform deliveryPoint;
     [SerializeField] private PhoneShop.Listing[] products;
     [SerializeField, Min(0)] private float installationAt = 0.9f;
@@ -41,8 +46,12 @@ public sealed class BarPhone : MonoBehaviour
     private PhoneView _view;
     private StarterAssetsInputs _input;
     private AudioSource _audio;
+    private AudioSource _effects;
     private AudioClip _fallbackRing;
     private AudioClip _fallbackDial;
+    private bool[] _ringtoneActivity;
+    private int _ringtoneWindowSamples;
+    private bool _ringtoneAnalyzed;
     private PhoneLine _playedLine;
     private PhoneShop.Order _installing;
     private bool _installationApplied;
@@ -55,14 +64,13 @@ public sealed class BarPhone : MonoBehaviour
     private bool _cursorVisible;
     private CursorLockMode _cursorMode;
     private bool _crosshairVisible;
-    private PhoneContact _pendingNotification;
-    private string _pendingPreview;
+    private readonly Queue<(PhoneContact Contact, string Preview)> _notifications = new();
     private PhoneContact _bannerContact;
     private DialogueManager _subtitlePresenter;
     private float _bannerRemaining;
 
     internal bool BlocksService { get; private set; }
-    private bool SceneHasControl => !player || !player.isActiveAndEnabled ||
+    private bool SceneHasControl => !player || !player.isActiveAndEnabled || player.ShiftControlsLocked ||
         (seating && (seating.IsSeated || seating.IsTransitioning)) ||
         CustomerSpawner.IsCustomerDialogueActive ||
         (GameManager.Instance && GameManager.Instance.dialogueManager &&
@@ -83,11 +91,19 @@ public sealed class BarPhone : MonoBehaviour
         _input = player.GetComponent<StarterAssetsInputs>();
         _audio = gameObject.AddComponent<AudioSource>();
         _audio.playOnAwake = false;
+        _effects = gameObject.AddComponent<AudioSource>();
+        _effects.playOnAwake = false;
         _fallbackRing = ringtone ? null : CreateTone("Phone ringtone", 1.9f, 610f, 795f, 0.25f, 0.16f);
         _fallbackDial = ringback ? null : CreateTone("Phone ringback", 2f, 425f, 425f, 0.88f, 0.65f);
+        AudioClip incoming = ringtone ? ringtone : _fallbackRing;
+        if (callSticker && incoming)
+        {
+            if (incoming.loadState == AudioDataLoadState.Unloaded) incoming.LoadAudioData();
+            if (incoming.loadState == AudioDataLoadState.Loaded) AnalyzeRingtone(incoming);
+        }
         _shop = new PhoneShop(deliveryPoint);
         _shop.Delivered += OnDeliveryArrived;
-        _view = new PhoneView(this, viewCamera, handsetPrefab, font, cameraOffset, callSubtitlePosition);
+        _view = new PhoneView(this, viewCamera, handsetPrefab, font, cameraOffset, callSubtitlePosition, callSticker);
         _calls.Changed += OnCallChanged;
         _calls.Ended += OnCallEnded;
         _chats.Changed += Refresh;
@@ -96,7 +112,11 @@ public sealed class BarPhone : MonoBehaviour
         _shop.Changed += Refresh;
     }
 
-    private void OnEnable() => Economy.OnMoneyChanged += OnBalanceChanged;
+    private void OnEnable()
+    {
+        Economy.OnMoneyChanged += OnBalanceChanged;
+        if (_calls.State == PhoneCalls.Phase.Incoming) OnCallChanged();
+    }
 
     private void OnDisable()
     {
@@ -111,8 +131,10 @@ public sealed class BarPhone : MonoBehaviour
             SetGameplayLock(false);
         }
         if (_audio) _audio.Stop();
+        if (_effects) _effects.Stop();
         if (_subtitlePresenter) _subtitlePresenter.SetPhoneSubtitle(null, null, 0);
         _view?.SetSubtitle(null);
+        _view?.SetRinging(false, toggleKey);
         ClearNotification(true);
         BlocksService = false;
     }
@@ -134,12 +156,13 @@ public sealed class BarPhone : MonoBehaviour
         }
 
         _calls.Tick(_calls.State == PhoneCalls.Phase.Talking ? Time.deltaTime : delta);
+        _chats.Tick(delta);
         _shop.Tick(Time.deltaTime);
         StartPendingCall();
         bool sceneHasControl = SceneHasControl;
         if (sceneHasControl) Close();
         UpdateNotification(delta, sceneHasControl);
-        _view.Animate(delta);
+        _view.Animate(delta, callSticker && _calls.State == PhoneCalls.Phase.Incoming && IsRingtoneAudible());
         if (_installing == null && !sceneHasControl && Input.GetKeyDown(toggleKey))
         {
             if (_open) Close();
@@ -279,8 +302,7 @@ public sealed class BarPhone : MonoBehaviour
         }
         _playedLine = _calls.Line;
         PresentCallSubtitle();
-        _view.SetRinging(_calls.State == PhoneCalls.Phase.Incoming && !_open
-            ? $"Входящий звонок · {_calls.Contact.DisplayName} · {toggleKey}" : null);
+        UpdateRinging();
         Refresh();
     }
 
@@ -325,6 +347,52 @@ public sealed class BarPhone : MonoBehaviour
         if (clip) _audio.Play();
     }
 
+    private bool IsRingtoneAudible()
+    {
+        AudioClip clip = _audio.clip;
+        if (!clip || !_audio.isPlaying || clip.loadState != AudioDataLoadState.Loaded) return false;
+        if (!_ringtoneAnalyzed) AnalyzeRingtone(clip);
+        if (_ringtoneActivity == null) return true;
+        int window = _audio.timeSamples / _ringtoneWindowSamples;
+        return _ringtoneActivity[Mathf.Clamp(window, 0, _ringtoneActivity.Length - 1)];
+    }
+
+    private void AnalyzeRingtone(AudioClip clip)
+    {
+        _ringtoneAnalyzed = true;
+        if (clip.samples <= 0 || clip.channels <= 0) return;
+
+        // Measure the imported waveform once, then follow the audio source's sample position.
+        const int windowsPerSecond = 50;
+        _ringtoneWindowSamples = Mathf.Max(1, clip.frequency / windowsPerSecond);
+        int windowSize = _ringtoneWindowSamples * clip.channels;
+        int windowCount = (clip.samples - 1) / _ringtoneWindowSamples + 1;
+        var energy = new float[windowCount];
+        var samples = new float[Mathf.Min(windowsPerSecond, windowCount) * windowSize];
+        float peak = 0f;
+        for (int first = 0; first < windowCount; first += windowsPerSecond)
+        {
+            if (!clip.GetData(samples, first * _ringtoneWindowSamples)) return;
+            int batchSize = Mathf.Min(windowsPerSecond, windowCount - first);
+            for (int i = 0; i < batchSize; i++)
+            {
+                int remaining = clip.samples - (first + i) * _ringtoneWindowSamples;
+                int count = Mathf.Min(_ringtoneWindowSamples, remaining) * clip.channels;
+                float sum = 0f;
+                int start = i * windowSize;
+                for (int j = start; j < start + count; j++) sum += samples[j] * samples[j];
+                energy[first + i] = sum / count;
+                peak = Mathf.Max(peak, energy[first + i]);
+            }
+        }
+
+        _ringtoneActivity = new bool[windowCount];
+        const float minimumRelativeRms = 0.06f;
+        float threshold = peak * minimumRelativeRms * minimumRelativeRms;
+        for (int i = 0; i < windowCount; i++)
+            _ringtoneActivity[i] = energy[i] > threshold;
+    }
+
     private void Open()
     {
         _open = true;
@@ -339,9 +407,9 @@ public sealed class BarPhone : MonoBehaviour
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible = true;
         PhoneContact notification = _bannerContact;
-        ClearNotification(true);
-        _view.SetRinging(null);
+        if (notification) ClearNotification(true);
         _view.Open(notification);
+        UpdateRinging();
         Refresh();
     }
 
@@ -353,10 +421,11 @@ public sealed class BarPhone : MonoBehaviour
         Cursor.lockState = _cursorMode;
         Cursor.visible = _cursorVisible;
         _view.Close();
-        if (_calls.State == PhoneCalls.Phase.Incoming)
-            _view.SetRinging($"Входящий звонок · {_calls.Contact.DisplayName} · {toggleKey}");
+        UpdateRinging();
         if (_installing == null) SetGameplayLock(false);
     }
+
+    private void UpdateRinging() => _view.SetRinging(_calls.State == PhoneCalls.Phase.Incoming, toggleKey);
 
     private void SetGameplayLock(bool locked)
     {
@@ -373,9 +442,8 @@ public sealed class BarPhone : MonoBehaviour
 
     private void OnMessageReceived(PhoneContact contact, string message)
     {
-        if (_open) return;
-        _pendingNotification = contact;
-        _pendingPreview = (message ?? string.Empty).Split('\n')[0].TrimEnd('\r');
+        if (_view.ActiveChat == contact) return;
+        _notifications.Enqueue((contact, message));
     }
 
     private void UpdateNotification(float delta, bool sceneHasControl)
@@ -386,12 +454,20 @@ public sealed class BarPhone : MonoBehaviour
             return;
         }
         if (_bannerRemaining > 0 && (_bannerRemaining -= delta) <= 0) ClearNotification();
-        if (_open || !_pendingNotification) return;
+        if (_bannerRemaining > 0) return;
 
-        _bannerContact = _pendingNotification;
-        _bannerRemaining = bannerSeconds;
-        _view.ShowNotification(_bannerContact.DisplayName, _pendingPreview, toggleKey);
-        _pendingNotification = null;
+        while (_notifications.Count > 0)
+        {
+            var notification = _notifications.Dequeue();
+            if (!notification.Contact || _view.ActiveChat == notification.Contact) continue;
+
+            _bannerContact = notification.Contact;
+            _bannerRemaining = bannerSeconds;
+            _view.ShowNotification(_bannerContact.DisplayName, notification.Preview, toggleKey,
+                _bannerContact == deliveryContact);
+            if (!_view.ActiveChat && notificationSound) _effects.PlayOneShot(notificationSound);
+            break;
+        }
     }
 
     private void ClearNotification(bool immediate = false)
@@ -401,10 +477,11 @@ public sealed class BarPhone : MonoBehaviour
         _view?.HideNotification(immediate);
     }
 
-    private void OnDeliveryArrived()
+    private void OnDeliveryArrived(PhoneShop.Order order) => _chats.Receive(new PhoneMessageCue
     {
-        if (!_open) _view.ShowNotice("Заказ доставлен к мусорному баку");
-    }
+        contact = deliveryContact,
+        text = $"Заказ «{order.Listing.product.displayName}» доставлен к мусорному баку."
+    });
 
     private void OnBalanceChanged(int balance) => Refresh();
     private void Refresh()
@@ -413,17 +490,24 @@ public sealed class BarPhone : MonoBehaviour
     }
 
     internal PhoneContact[] Contacts => contacts;
+    internal PhoneContact DeliveryContact => deliveryContact;
     internal PhoneShop.Listing[] Products => products;
     internal PhoneCalls Calls => _calls;
     internal PhoneChats Chats => _chats;
     internal PhoneShop Shop => _shop;
     internal string PurchaseError(PhoneShop.Listing listing) => _shop.PurchaseError(listing, _day, CanInstall);
     internal void Dial(PhoneContact contact) => _calls.Dial(contact, dialSeconds);
+    internal void Reply(PhoneContact contact, PhoneReply reply)
+    {
+        if (contact != deliveryContact) _chats.Reply(contact, reply, replyTypingSeconds);
+    }
 
     internal void Purchase(PhoneShop.Listing listing)
     {
         PhoneShop.Order order = _shop.Purchase(listing, _day, CanInstall);
-        if (order != null && listing.product.fulfilment == PhoneProduct.Fulfilment.BarUpgrade)
+        if (order == null) return;
+        if (paymentSound) _effects.PlayOneShot(paymentSound);
+        if (listing.product.fulfilment == PhoneProduct.Fulfilment.BarUpgrade)
             StartCoroutine(Install(order));
     }
 

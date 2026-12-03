@@ -7,6 +7,11 @@ public class BarSeat : MonoBehaviour
 
     private CashPayment _cashPayment;
 
+    internal bool HasCashPoint => cashPoint;
+    internal Vector3 GlassRestPreference => cashPoint
+        ? cashPoint.position + cashPoint.right * .24f
+        : Position;
+
     internal bool TryPlacePayment(CashPayment prefab, int amount)
     {
         if (!prefab || !cashPoint)

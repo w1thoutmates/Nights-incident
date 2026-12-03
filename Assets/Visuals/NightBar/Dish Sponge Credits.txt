@@ -1,0 +1,13 @@
+Dish Sponge
+
+Original model: cleaning_sponge_c01, NVIDIA SimReady Assets
+https://huggingface.co/datasets/nvidia/simready-assets
+
+GLB conversion: CodePawl, SimReady GLB
+https://huggingface.co/datasets/codepawl/simready-glb/blob/main/glb/cleaning_sponge_c01.glb
+
+License: Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+Project adaptation: removed collider and rigid body data, decoded the mesh
+to standard glTF and converted the embedded WebP textures to PNG.

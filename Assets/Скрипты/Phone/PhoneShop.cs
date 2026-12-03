@@ -39,7 +39,7 @@ internal sealed class PhoneShop
 
     internal IReadOnlyList<Order> Orders => _orders;
     internal event Action Changed;
-    internal event Action Delivered;
+    internal event Action<Order> Delivered;
 
     internal PhoneShop(Transform deliveryPoint) => _deliveryPoint = deliveryPoint;
 
@@ -137,6 +137,6 @@ internal sealed class PhoneShop
         bottle.WaitAtDeliveryPoint();
         _atPickup.Status = "У мусорного бака";
         Changed?.Invoke();
-        Delivered?.Invoke();
+        Delivered?.Invoke(_atPickup);
     }
 }

@@ -27,9 +27,10 @@ public sealed class FloatingItemMotion
     [SerializeField, Min(0f)] private float hoverAmplitude = 0.008f;
     [SerializeField, Range(1f, 8f)] private float shakeFrequency = 3.6f;
     [SerializeField] private LayerMask obstacleLayers = ~0;
+    [SerializeField] private GlassWashMotion glassWash = new GlassWashMotion();
 
     private readonly HeldItemClearance _clearance = new HeldItemClearance();
-    private Vector3 _localCenter;
+    private Bounds _localBounds;
     private Vector3 _pickupCenter;
     private Quaternion _pickupRotation;
     private Quaternion _propRotation;
@@ -46,8 +47,8 @@ public sealed class FloatingItemMotion
     public void Begin(Transform item, Camera camera, Transform holder)
     {
         Transform eye = camera.transform;
-        _localCenter = _clearance.Begin(item, holder).center;
-        _pickupCenter = eye.InverseTransformPoint(item.TransformPoint(_localCenter));
+        _localBounds = _clearance.Begin(item, holder);
+        _pickupCenter = eye.InverseTransformPoint(item.TransformPoint(_localBounds.center));
         _pickupRotation = Quaternion.Inverse(eye.rotation) * item.rotation;
         _propRotation = Quaternion.Inverse(UprightRotation(eye)) * item.rotation;
         _aimedOutlet = freePourOutlet * holdDistanceScale;
@@ -58,7 +59,7 @@ public sealed class FloatingItemMotion
     }
 
     public float Apply(Transform item, Usable vessel, Container receiver, Camera camera,
-        bool pouring, bool shaking, float dt, out bool poseVisible)
+        bool pouring, bool shaking, float? washProgress, float dt, out bool poseVisible)
     {
         Transform eye = camera.transform;
         _pickup = Mathf.MoveTowards(_pickup, 1f, dt / pickupDuration);
@@ -102,13 +103,14 @@ public sealed class FloatingItemMotion
         if (vessel == null) resting *= _propRotation;
         if (!pouring && _pour > 0f) tilted = _lastPourRotation;
         else _lastPourRotation = tilted;
+        glassWash.BlendGlassPose(washProgress, dt, eye, ref idleCenter, ref resting);
         Quaternion pose = Quaternion.Slerp(resting, tilted, pourWeight);
         float pickupWeight = Mathf.SmoothStep(0f, 1f, _pickup);
         Quaternion previousRotation = item.rotation;
         item.rotation = Quaternion.Slerp(eye.rotation * _pickupRotation, pose, pickupWeight);
 
         Vector3 center = eye.TransformPoint(Vector3.Lerp(_pickupCenter, idleCenter, pickupWeight));
-        Vector3 centerOffset = item.TransformVector(_localCenter);
+        Vector3 centerOffset = item.TransformVector(_localBounds.center);
         if (vessel != null && pourWeight > 0f)
         {
             Vector3 outletOffset = vessel.WorldPourPoint - item.position;
@@ -120,15 +122,27 @@ public sealed class FloatingItemMotion
         _clearance.SetStowed(!poseVisible);
         if (!poseVisible)
         {
+            glassWash.HideSponge();
             item.rotation = previousRotation;
             return 0f;
         }
         item.position = safeCenter - centerOffset;
 
+        if (washProgress.HasValue)
+            glassWash.ShowSponge(camera, item, _localBounds, obstacleLayers);
+        else
+            glassWash.HideSponge();
+
         return pouring && _pickup >= 1f ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.62f, 0.96f, _pour)) : 0f;
     }
 
-    public void Release() => _clearance.Release();
+    public void HideSponge() => glassWash.HideSponge();
+
+    public void Release()
+    {
+        glassWash.Reset();
+        _clearance.Release();
+    }
 
     private bool FindDock(Transform item, Usable vessel, Container receiver, Camera camera, Quaternion upright,
         Quaternion facing, float rock, out Vector3 outlet, out Quaternion rotation)
@@ -156,7 +170,7 @@ public sealed class FloatingItemMotion
             point = rim + offset;
             orientation = PourRotation(facing, -offset, slot == 0 ? pourAngle + rock : 100f + rock);
             Matrix4x4 pose = Matrix4x4.TRS(Vector3.zero, orientation, scale);
-            Vector3 center = point + pose.MultiplyPoint3x4(_localCenter) - vessel.GetPourPoint(pose * outletToItem);
+            Vector3 center = point + pose.MultiplyPoint3x4(_localBounds.center) - vessel.GetPourPoint(pose * outletToItem);
 
             if (!_clearance.TryResolve(camera, center, orientation, obstacleLayers, out Vector3 safeCenter))
                 return false;

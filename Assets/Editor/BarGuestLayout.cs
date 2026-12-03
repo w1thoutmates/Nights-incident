@@ -91,7 +91,8 @@ public static class BarGuestLayout
 
                 Transform table = NewGroup("Walnut cocktail table", group);
                 AddLitModel(table, tableModel, tableMaterials);
-                AddBoxCollider(table, new Vector3(0f, TableHeight - .035f, 0f), new Vector3(1.08f, .07f, .92f));
+                BoxCollider glassSurface = AddBoxCollider(table,
+                    new Vector3(0f, TableHeight - .035f, 0f), new Vector3(1.08f, .07f, .92f));
                 AddBoxCollider(table, new Vector3(0f, .36f, 0f), new Vector3(.37f, .72f, .37f));
                 destinations.Add(table);
 
@@ -112,7 +113,7 @@ public static class BarGuestLayout
                     seats.Add(new CustomerSpawner.LoungeSeat
                     {
                         anchor = anchor, chair = renderer, seatHeight = CushionHeight - .025f,
-                        approach = approach, conversationTable = group
+                        approach = approach, conversationTable = group, glassSurface = glassSurface
                     });
                 }
             }
@@ -260,11 +261,12 @@ public static class BarGuestLayout
         return renderer;
     }
 
-    private static void AddBoxCollider(Transform item, Vector3 center, Vector3 size)
+    private static BoxCollider AddBoxCollider(Transform item, Vector3 center, Vector3 size)
     {
         var collider = item.gameObject.AddComponent<BoxCollider>();
         collider.center = center;
         collider.size = size;
+        return collider;
     }
 
     private sealed class FurnitureModel

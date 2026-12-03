@@ -19,14 +19,14 @@ public class MoneyHUD : MonoBehaviour
     private void OnEnable()
     {
         Economy.OnMoneyChanged += OnMoneyChanged;
-        Economy.OnCashCollected += ShowCashGain;
+        Economy.OnEarningsAdded += ShowCashGain;
         Refresh(Economy.Money);
     }
 
     private void OnDisable()
     {
         Economy.OnMoneyChanged -= OnMoneyChanged;
-        Economy.OnCashCollected -= ShowCashGain;
+        Economy.OnEarningsAdded -= ShowCashGain;
         if (_cashGainAnimation != null)
         {
             StopCoroutine(_cashGainAnimation);

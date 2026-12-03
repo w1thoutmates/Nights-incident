@@ -22,6 +22,7 @@ public class Container : Usable
     [Tooltip("Локальная глубина от кромки до внутреннего дна. Ноль — контакт на уровне отверстия.")]
     [Min(0f)] public float pourInteriorDepth = 0.118f;
 
+    public bool IsDirty { get; private set; }
     public bool IsShaken { get; private set; }
     public float ShakeProgress => IsShaken ? 1f :
         shakeTimeRequired > 0f ? Mathf.Clamp01(shakeTimer / shakeTimeRequired) : 0f;
@@ -166,7 +167,7 @@ public class Container : Usable
     bool AddInternal(IngredientData ing, float ml)
     {
         float space = capacity - Total;
-        if (space <= 0f || ml <= 0f) return false;
+        if (IsDirty || space <= 0f || ml <= 0f) return false;
         ml = Mathf.Min(ml, space);
         contents.TryGetValue(ing, out float cur);
         contents[ing] = cur + ml;
@@ -176,7 +177,7 @@ public class Container : Usable
     public void PourInto(Container target, float ml)
     {
         float total = Total;
-        if (total <= 0.01f || target == this) return;
+        if (IsDirty || !target || target.IsDirty || total <= 0.01f || target == this) return;
         ml = Mathf.Min(ml, total, target.capacity - target.Total);
         if (ml <= 0f) return;
 
@@ -206,6 +207,19 @@ public class Container : Usable
             text.Append(entry.Key.displayName).Append(' ').Append(Mathf.RoundToInt(entry.Value)).Append(" ml");
         }
         return text.ToString();
+    }
+
+    internal void MarkDirty()
+    {
+        IsDirty = true;
+        Clear();
+    }
+
+    internal bool TryWash()
+    {
+        if (!IsDirty) return false;
+        IsDirty = false;
+        return true;
     }
 
     public void Clear()

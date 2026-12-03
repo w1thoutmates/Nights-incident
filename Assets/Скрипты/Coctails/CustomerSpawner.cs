@@ -14,6 +14,7 @@ public class CustomerSpawner : MonoBehaviour
         public float seatHeight = .55f;
         public Transform approach;
         public Transform conversationTable;
+        public BoxCollider glassSurface;
 
         public float WorldSeatHeight => chair.transform.TransformVector(Vector3.up * seatHeight).y;
 
@@ -35,6 +36,14 @@ public class CustomerSpawner : MonoBehaviour
     public BarSeat[] seats;
     public RecipeData[] availableRecipes;
     [SerializeField] private CashPayment cashPaymentPrefab;
+    [SerializeField] private BoxCollider counterGlassSurface;
+
+    [Header("Departure Tips")]
+    [SerializeField, Range(0f, 1f)] private float departureTipChance = .3f;
+    [SerializeField, Min(1)] private int minDepartureTip = 1;
+    [SerializeField, Min(1)] private int maxDepartureTip = 3;
+
+    internal BoxCollider CounterGlassSurface => counterGlassSurface;
 
     [Header("Routes")]
     public SimpleDoor entranceDoor;
@@ -59,6 +68,10 @@ public class CustomerSpawner : MonoBehaviour
     [Min(0)] public float conversationTime = 85f;
     public OrderStartMode orderStartMode;
     [Min(0.5f)] public float automaticOrderDistance = 3f;
+
+    [Header("Visitor Gaze")]
+    [SerializeField, Min(0f), Tooltip("Maximum eye-to-eye distance for visitors to look at the player. Set to zero to disable.")]
+    private float playerLookDistance = 3.55f;
 
     private static CustomerSpawner _active;
     private readonly List<Customer> _visitors = new List<Customer>();
@@ -89,6 +102,8 @@ public class CustomerSpawner : MonoBehaviour
     internal int CompanyWaitSeconds { get; private set; }
     internal int ConversationSeconds { get; private set; }
     internal int PlannedServedCount { get; private set; }
+    private readonly HashSet<Container> _guestGlasses = new HashSet<Container>();
+    internal IReadOnlyCollection<Container> GuestGlasses => _guestGlasses;
     internal int PlannedGuestCount => _plannedVisits?.Length ?? 0;
     internal bool PlannedShiftDrained => _plannedVisits != null && _nextVisit == _plannedVisits.Length &&
         PlannedServedCount == _plannedVisits.Length && _plannedGuestsInside.Count == 0;
@@ -115,6 +130,7 @@ public class CustomerSpawner : MonoBehaviour
         _nextVisit = 0;
         _serviceLimit = 0;
         PlannedServedCount = 0;
+        _guestGlasses.Clear();
         _timer = spawnFirstImmediately ? 1.5f : NextInterval();
     }
 
@@ -127,6 +143,8 @@ public class CustomerSpawner : MonoBehaviour
     }
 
     internal void MarkOutside(Customer customer) => _plannedGuestsInside.Remove(customer);
+
+    internal void TrackGuestGlass(Container glass) => _guestGlasses.Add(glass);
 
     private void OnEnable()
     {
@@ -239,6 +257,25 @@ public class CustomerSpawner : MonoBehaviour
         customer.BeginVisit(this, seat, recipe, guestIndex, plannedDrinkSeconds);
     }
 
+    internal bool TryGetPlayerLookDirection(Transform visitor, Vector3 eyes, out Vector3 direction)
+    {
+        direction = Vector3.zero;
+        if (playerLookDistance <= 0f || !_bartender) return false;
+
+        GameObject playerEyes = _bartender.CinemachineCameraTarget;
+        if (!playerEyes || !playerEyes.activeInHierarchy) return false;
+
+        Vector3 playerPosition = playerEyes.transform.position;
+        direction = playerPosition - eyes;
+        if (direction.sqrMagnitude > playerLookDistance * playerLookDistance ||
+            Vector3.Dot(visitor.forward, direction) <= 0f)
+            return false;
+
+        return !Physics.Linecast(playerPosition, eyes, out RaycastHit hit,
+                   Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) ||
+               hit.collider.transform.IsChildOf(visitor);
+    }
+
     internal bool CanBeginOrder(Customer customer, bool automatic)
     {
         if (ServicePaused || _activeOrder || _paymentGuest || !_bartender || !_bartender.isActiveAndEnabled || !_bartender.Grounded)
@@ -288,6 +325,13 @@ public class CustomerSpawner : MonoBehaviour
     internal bool TryPlacePayment(BarSeat seat, int amount)
     {
         return seat && seat.TryPlacePayment(cashPaymentPrefab, amount);
+    }
+
+    internal int RollDepartureTip()
+    {
+        if (!cashPaymentPrefab || departureTipChance <= 0f ||
+            (departureTipChance < 1f && Random.value >= departureTipChance)) return 0;
+        return Random.Range(minDepartureTip, Mathf.Max(minDepartureTip, maxDepartureTip) + 1);
     }
 
     internal void BeginPaymentDialogue(Customer customer, RecipeData servedRecipe, int paid)

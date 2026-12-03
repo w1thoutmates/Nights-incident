@@ -15,6 +15,9 @@ public class SimpleDoor : MonoBehaviour
     public float messageTextShowingDuration = 3f;
 
     [SerializeField] private UnityEvent onPlayerToggle;
+    [SerializeField] private string interactionLabel = "Use door";
+
+    internal string InteractionLabel => interactionLabel;
 
     [Header("Audio")]
     public AudioSource audioSource;
@@ -72,22 +75,23 @@ public class SimpleDoor : MonoBehaviour
     {
         Quaternion targetRot = IsOpen ? openRot : closedRot;
 
-        if (audioSource && IsOpen && StartOpenSound)
-        {
-            audioSource.PlayOneShot(StartOpenSound);
-        }
-
+        if (audioSource) audioSource.Stop();
         if (audioSource && MovingSound)
         {
             audioSource.clip = MovingSound;
             audioSource.loop = true;
             audioSource.Play();
         }
+        if (audioSource && IsOpen && StartOpenSound)
+        {
+            audioSource.PlayOneShot(StartOpenSound);
+        }
 
-        while(Quaternion.Angle(transform.localRotation, targetRot) > 0.1f)
+        while (Quaternion.Angle(transform.localRotation, targetRot) > 0.1f)
         {
             transform.localRotation = Quaternion.RotateTowards(transform.localRotation, targetRot, openSpeed * Time.deltaTime);
-            yield return null; // wait for next frame
+            if (Quaternion.Angle(transform.localRotation, targetRot) <= 0.1f) break;
+            yield return null;
         }
 
         transform.localRotation = targetRot; // Set final Rotation, just in case 
@@ -100,10 +104,12 @@ public class SimpleDoor : MonoBehaviour
         AudioClip endSound = IsOpen ? OpenedSound : ClosedSound;
 
         if (audioSource && endSound)
-        {
-            if (endSound == OpenedSound) yield break;
             audioSource.PlayOneShot(endSound);
-        }
+    }
+
+    private void OnDisable()
+    {
+        if (audioSource) audioSource.Stop();
     }
 
     // private IEnumerator ShowDoorLockedMessageForFewSeconds()

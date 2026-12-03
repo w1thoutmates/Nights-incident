@@ -13,6 +13,8 @@ public class CarsManager : MonoBehaviour
     [SerializeField] private Transform[] route1;
     [SerializeField] private Transform[] route2;
 
+    private Car _bus;
+
     private void Awake()
     {
         if (instance == null)
@@ -26,6 +28,9 @@ public class CarsManager : MonoBehaviour
         StartCoroutine(SpawnCars());
     }
 
+    internal Car PrepareBusDeparture(int waypoint) =>
+        _bus && _bus.PrepareDeparture(waypoint) ? _bus : null;
+
     private IEnumerator SpawnCars()
     {
         foreach (GameObject prefab in carPfs)
@@ -33,7 +38,8 @@ public class CarsManager : MonoBehaviour
             if (prefab == null || !prefab.TryGetComponent(out Car carPrefab))
                 continue;
 
-            bool isRouteOne = prefab.name == "Bus" || Random.value < 0.5f;
+            bool isBus = prefab.name == "Bus";
+            bool isRouteOne = isBus || Random.value < 0.5f;
             Transform[] route = isRouteOne ? route1 : route2;
             if (route == null || route.Length < 2 || System.Array.Exists(route, point => point == null))
                 continue;
@@ -42,6 +48,7 @@ public class CarsManager : MonoBehaviour
             Car car = Instantiate(carPrefab, start.position, start.rotation);
             car.SetRoutes(route1, route2);
             car.StartCar(isRouteOne);
+            if (isBus) _bus = car;
 
             yield return new WaitForSeconds(delay);
         }

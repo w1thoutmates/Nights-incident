@@ -44,6 +44,7 @@ public sealed class PourStreamVisual : MonoBehaviour
     private readonly RaycastHit[] _hits = new RaycastHit[16];
 
     private Usable _source;
+    internal bool IsPouring => _source != null;
     private Container _target;
     private int _collisionMask;
     private Mesh _mesh;

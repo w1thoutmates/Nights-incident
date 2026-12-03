@@ -9,11 +9,18 @@ public static class Economy
 {
     public static event Action<int> OnMoneyChanged;
     public static event Action<int> OnCashCollected;
+    public static event Action<int> OnEarningsAdded;
 
     internal static void CollectCash(int amount)
     {
-        Money += amount;
+        AddEarnings(amount);
         OnCashCollected?.Invoke(amount);
+    }
+
+    internal static void AddEarnings(int amount)
+    {
+        Money += amount;
+        OnEarningsAdded?.Invoke(amount);
     }
 
     private static int _money;
@@ -39,8 +46,6 @@ public class Customer : MonoBehaviour
     public TMP_Text orderLabel;
     public float patience = 90f;
     [Range(0f, 1f)] public float minScoreToPay = 0.3f;
-    [Range(0f, 1f)] public float tipScore = 0.9f;
-    [Range(0f, 1f)] public float tipPercent = 0.2f;
 
     [Header("Visitor")]
     [Min(0.1f)] public float walkSpeed = 1.45f;
@@ -77,12 +82,16 @@ public class Customer : MonoBehaviour
     private RecipeData _shownOrder;
     private CustomerSpawner.LoungeSeat _loungeSeat;
     private Chair _occupiedChair;
-    private GameObject _servedGlass;
+    private Container _servedGlass;
+    private readonly List<Collider> _servedGlassColliders = new List<Collider>();
+    private (bool kinematic, bool gravity, RigidbodyInterpolation interpolation) _servedGlassPhysics;
     private SimpleDoor _passageDoor;
+    private AudioSource _stepAudio;
 
     internal void BeginVisit(CustomerSpawner spawner, BarSeat seat, RecipeData recipe, int guestIndex, int? plannedDrinkSeconds)
     {
         _spawner = spawner;
+        if (pose) pose.Spawner = spawner;
         _isPlanned = plannedDrinkSeconds.HasValue;
         _plannedDrinkSeconds = plannedDrinkSeconds.GetValueOrDefault();
         GuestIndex = guestIndex;
@@ -113,18 +122,12 @@ public class Customer : MonoBehaviour
 
     public bool TryServe(Container glass)
     {
-        if (!CanServe || !glass || glass.isShaker || glass.Total < 1f) return false;
+        if (!CanServe || !glass || glass.isShaker || glass.IsDirty || glass.Total < 1f) return false;
         RecipeData servedRecipe = order;
         if (glass.GetRecipeMismatch(servedRecipe) != null) return false;
 
         float score = glass.Evaluate(servedRecipe);
-        int totalPaid = 0;
-        if (score >= minScoreToPay)
-        {
-            int pay = Mathf.RoundToInt(servedRecipe.price * score);
-            int tip = score >= tipScore ? Mathf.RoundToInt(servedRecipe.price * tipPercent) : 0;
-            totalPaid = pay + tip;
-        }
+        int totalPaid = score >= minScoreToPay ? Mathf.RoundToInt(servedRecipe.price * score) : 0;
 
         if (totalPaid > 0 && (!_spawner || !_spawner.TryPlacePayment(Seat, totalPaid)))
             return false;
@@ -142,20 +145,26 @@ public class Customer : MonoBehaviour
         return true;
     }
 
-    public void TakeServedGlass(GameObject glass)
+    public void TakeServedGlass(Container glass)
     {
         if (!glass) return;
         if (!_spawner)
         {
-            Destroy(glass);
+            Destroy(glass.gameObject);
             return;
         }
 
         _servedGlass = glass;
-        foreach (Collider collider in glass.GetComponentsInChildren<Collider>())
-            collider.enabled = false;
+        glass.GetComponentsInChildren(false, _servedGlassColliders);
+        for (int i = _servedGlassColliders.Count - 1; i >= 0; i--)
+        {
+            Collider collider = _servedGlassColliders[i];
+            if (collider.enabled) collider.enabled = false;
+            else _servedGlassColliders.RemoveAt(i);
+        }
         if (glass.TryGetComponent(out Rigidbody body))
         {
+            _servedGlassPhysics = (body.isKinematic, body.useGravity, body.interpolation);
             body.isKinematic = true;
             body.useGravity = false;
             body.interpolation = RigidbodyInterpolation.None;
@@ -171,6 +180,7 @@ public class Customer : MonoBehaviour
 
     private IEnumerator Visit()
     {
+        BarSeat serviceSeat = Seat;
         yield return ClaimRoute();
         yield return OpenDoor();
         yield return WalkPath(_spawner.entryPath);
@@ -268,12 +278,15 @@ public class Customer : MonoBehaviour
                 pose.DrinkingPartner = null;
                 pose.IsTalking = false;
                 yield return new WaitWhile(() => pose && pose.IsFinishingGesture);
+            }
+            LeaveGlass(serviceSeat);
+            if (pose)
+            {
                 pose.IsSeated = false;
                 pose.LookTarget = null;
                 yield return new WaitWhile(() => pose && pose.IsStandingUp);
             }
             ClearChairOccupancy();
-            if (_servedGlass) Destroy(_servedGlass);
         }
 
         _leaving = true;
@@ -294,9 +307,21 @@ public class Customer : MonoBehaviour
         }
         else
         {
-            ReleaseSeat();
             AddWaypoints(inside, _spawner.servicePath, true);
         }
+
+        int tip = IsServed ? _spawner.RollDepartureTip() : 0;
+        if (tip > 0 && FindTipSeat(serviceSeat, inside, leavingChair, out List<Vector3> tipRoute) is BarSeat tipSeat)
+        {
+            yield return WalkRoute(tipRoute);
+            yield return TurnTowards(tipSeat.Rotation * Vector3.forward);
+            _spawner.TryPlacePayment(tipSeat, tip);
+            inside.Clear();
+            inside.Add(transform.position);
+            AddWaypoints(inside, _spawner.servicePath, true);
+            leavingChair = false;
+        }
+        ReleaseSeat();
 
         for (int i = 0; i <= doorApproach; i++)
             AddWaypoint(inside, exitPath[i]);
@@ -315,6 +340,100 @@ public class Customer : MonoBehaviour
         _spawner.ReleaseRoute(this);
         yield return new WaitWhile(InPlayerView);
         Destroy(gameObject);
+    }
+
+    private BarSeat FindTipSeat(BarSeat preferred, List<Vector3> from, bool leavingChair, out List<Vector3> route)
+    {
+        route = null;
+        if (_spawner.seats == null) return null;
+
+        var points = new List<Vector3>(from);
+        AddWaypoints(points, _spawner.servicePath, false);
+        BarSeat nearest = null;
+        float shortest = float.PositiveInfinity;
+        foreach (BarSeat seat in _spawner.seats)
+        {
+            if (!seat || !seat.isActiveAndEnabled || !seat.HasCashPoint || (!seat.IsFree && seat.Occupant != this))
+                continue;
+
+            points.Add(seat.Position);
+            List<Vector3> candidate = FindShortestRoute(points, out float distance, firstRequiredPoint: leavingChair);
+            points.RemoveAt(points.Count - 1);
+            if (candidate == null || (seat != preferred && distance >= shortest)) continue;
+
+            route = candidate;
+            nearest = seat;
+            shortest = distance;
+            if (seat == preferred) break;
+        }
+        return nearest;
+    }
+
+    private void LeaveGlass(BarSeat serviceSeat)
+    {
+        Container glass = _servedGlass;
+        _servedGlass = null;
+        if (pose) pose.ReleaseGlass();
+        if (!glass) return;
+
+        glass.MarkDirty();
+        if (_isPlanned) _spawner.TrackGuestGlass(glass);
+        glass.transform.SetParent(null, true);
+        glass.transform.rotation = Quaternion.identity;
+        Bounds bounds = glass.TryGetComponent(out Renderer renderer)
+            ? renderer.bounds
+            : new Bounds(glass.transform.position, Vector3.one * .1f);
+
+        BoxCollider surface = _loungeSeat?.glassSurface;
+        Vector3 position;
+        if (surface && surface.enabled && surface.gameObject.activeInHierarchy)
+            position = FindGlassPosition(surface, transform.position, bounds);
+        else if (_spawner.CounterGlassSurface && serviceSeat)
+            position = FindGlassPosition(_spawner.CounterGlassSurface, serviceSeat.GlassRestPreference, bounds);
+        else
+            position = transform.position + transform.forward * .4f;
+
+        glass.transform.position += position - new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
+        if (glass.TryGetComponent(out Rigidbody body))
+        {
+            body.position = glass.transform.position;
+            body.rotation = glass.transform.rotation;
+            body.isKinematic = _servedGlassPhysics.kinematic;
+            body.useGravity = _servedGlassPhysics.gravity;
+            body.interpolation = _servedGlassPhysics.interpolation;
+        }
+        foreach (Collider collider in _servedGlassColliders)
+            if (collider) collider.enabled = true;
+        _servedGlassColliders.Clear();
+    }
+
+    private static Vector3 FindGlassPosition(BoxCollider surface, Vector3 preference, Bounds glass)
+    {
+        Transform table = surface.transform;
+        Vector3 half = surface.size * .5f;
+        Vector3 preferred = table.InverseTransformPoint(preference) - surface.center;
+        preferred.x = Mathf.Clamp(preferred.x, -half.x * .65f, half.x * .65f);
+        preferred.y = half.y;
+        preferred.z = Mathf.Clamp(preferred.z, -half.z * .65f, half.z * .65f);
+        Vector3 origin = table.TransformPoint(surface.center + preferred) + Vector3.up * .01f;
+        float spacing = Mathf.Max(glass.size.x, glass.size.z) + .025f;
+
+        Physics.SyncTransforms();
+        for (int ring = 0; ring <= 3; ring++)
+        for (int x = -ring; x <= ring; x++)
+        for (int z = -ring; z <= ring; z++)
+        {
+            if (Mathf.Max(Mathf.Abs(x), Mathf.Abs(z)) != ring) continue;
+            Vector3 point = origin + (table.right * x + table.forward * z) * spacing;
+            Vector3 offset = table.InverseTransformPoint(point) - surface.center;
+            if (Mathf.Abs(offset.x) > half.x * .7f || Mathf.Abs(offset.z) > half.z * .7f) continue;
+
+            Collider[] contacts = Physics.OverlapBox(point + Vector3.up * glass.extents.y, glass.extents,
+                Quaternion.identity, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Collide);
+            if (Array.TrueForAll(contacts, hit => hit == surface || (hit.isTrigger && !hit.GetComponent<CashPayment>())))
+                return point;
+        }
+        return origin + Vector3.up * glass.size.y;
     }
 
     private IEnumerator ClaimRoute()
@@ -471,6 +590,8 @@ public class Customer : MonoBehaviour
     private IEnumerator WalkRoute(IReadOnlyList<Vector3> points)
     {
         float speed = 0f;
+        float stepDistance = 0f;
+        BarSoundscape audio = BarSoundscape.For(this);
         for (int i = 0; i < points.Count; i++)
         {
             Vector3 destination = points[i];
@@ -500,7 +621,11 @@ public class Customer : MonoBehaviour
                 float targetSpeed = Mathf.Min(walkSpeed, brakingSpeed);
                 speed = Mathf.MoveTowards(speed, targetSpeed, walkAcceleration * dt);
                 float step = Mathf.Min(offset.magnitude, speed * alignment * dt);
-                transform.position += offset.normalized * step;
+                Vector3 movement = offset.normalized * step;
+                transform.position += movement;
+                if (audio)
+                    audio.Step(transform, transform.position, movement, false, 1f, .72f,
+                        ref stepDistance, ref _stepAudio);
                 if (pose) pose.MoveSpeed = dt > 0f ? step / dt : 0f;
                 yield return null;
             }

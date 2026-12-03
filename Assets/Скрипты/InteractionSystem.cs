@@ -25,6 +25,7 @@ public class InteractionSystem : MonoBehaviour
     [SerializeField] private ProgressBar shakeProgressBar;
     [SerializeField] private AudioSource source;
     [SerializeField] private PourStreamVisual pourStream;
+    [SerializeField] private ShiftFlashlight shiftFlashlight;
     [SerializeField] private FloatingItemMotion itemMotion = new FloatingItemMotion();
 
     private readonly List<Collider> _heldColliders = new List<Collider>();
@@ -49,6 +50,11 @@ public class InteractionSystem : MonoBehaviour
     private float _throwTime;
     private bool _chargingThrow;
     private SitDownInteract _seating;
+    private FirstPersonController _player;
+    private AudioSource _barWorkAudio;
+    private AudioSource _glassWashAudio;
+    private BarStation _washStation;
+    private float _washElapsed;
 
 #if UNITY_EDITOR
     private bool _debugForcePour;
@@ -59,10 +65,12 @@ public class InteractionSystem : MonoBehaviour
     internal bool PhoneControlsLocked { get; set; }
 
     internal IReadOnlyList<Renderer> OutlineRenderers => _outlineRenderers;
+    private bool CanPickUpItems => !shiftFlashlight || !shiftFlashlight.IsEquipped;
 
     private void Start()
     {
         TryGetComponent(out _seating);
+        TryGetComponent(out _player);
         if (!playerCamera) playerCamera = Camera.main;
         if (!pourStream && !TryGetComponent(out pourStream))
             pourStream = gameObject.AddComponent<PourStreamVisual>();
@@ -83,11 +91,13 @@ public class InteractionSystem : MonoBehaviour
     {
         if (!playerCamera)
         {
+            ResetGlassWash();
             SetOutlineTarget(null);
             return;
         }
-        if (PhoneControlsLocked || DialogueManager.PlayerIsChoosing || CustomerSpawner.IsCustomerDialogueActive)
+        if (PhoneControlsLocked || (_player && _player.ShiftControlsLocked) || DialogueManager.PlayerIsChoosing || CustomerSpawner.IsCustomerDialogueActive)
         {
+            ResetGlassWash();
             _wantPour = _wantShake = _chargingThrow = false;
             SetOutlineTarget(null);
             SetPrompt(string.Empty, false);
@@ -98,6 +108,7 @@ public class InteractionSystem : MonoBehaviour
         SitDownGameManager seating = _seating ? _seating.Manager : null;
         if (seating && (seating.IsTransitioning || seating.IsSeated))
         {
+            ResetGlassWash();
             if (seating.IsSeated && !seating.IsTransitioning && usePressed)
                 seating.Stand();
 
@@ -107,10 +118,13 @@ public class InteractionSystem : MonoBehaviour
             return;
         }
 
+        if (shiftFlashlight && !_heldObject) shiftFlashlight.ReadToggleInput();
+
         bool hitSomething = CastFromCamera(interactionDistance, out RaycastHit hit, out Transform chair);
         GameObject target = null;
         if (!_heldObject)
         {
+            ResetGlassWash();
             string hint = string.Empty;
             if (chair)
             {
@@ -126,7 +140,10 @@ public class InteractionSystem : MonoBehaviour
                 hint = HandlePickup(hit, usePressed, out target);
             }
             SetOutlineTarget(_heldObject || CustomerSpawner.IsCustomerDialogueActive ? null : target);
-            SetPrompt(hint, !string.IsNullOrEmpty(hint));
+            string flashlightHint = shiftFlashlight && shiftFlashlight.IsCollected && !_heldObject
+                ? KeyHint(shiftFlashlight.ToggleKey.ToString(), "Фонарик")
+                : string.Empty;
+            SetPrompt(JoinHints(hint, flashlightHint), !string.IsNullOrEmpty(hint));
             return;
         }
 
@@ -141,7 +158,15 @@ public class InteractionSystem : MonoBehaviour
         _wantShake = !_wantPour && (_wantShake || _debugForceShake);
 #endif
 
-        string useHint = hitSomething ? HandleHeldAim(hit, heldContainer, usePressed, out target) : string.Empty;
+        BarStation station = hitSomething ? hit.collider.GetComponentInParent<BarStation>() : null;
+        string useHint;
+        if (station && station.drain && heldContainer && heldContainer.IsDirty)
+            useHint = UpdateGlassWash(station, heldContainer, hit.point);
+        else
+        {
+            ResetGlassWash();
+            useHint = hitSomething ? HandleHeldAim(hit, station, heldContainer, usePressed, out target) : string.Empty;
+        }
         bool hasUseAction = !string.IsNullOrEmpty(useHint);
         if (!_heldObject) useHint = string.Empty;
         string pourHint = _heldObject ? GetPourHint(heldContainer) : string.Empty;
@@ -158,6 +183,8 @@ public class InteractionSystem : MonoBehaviour
     {
         if (!_heldObject || !playerCamera)
         {
+            itemMotion.HideSponge();
+            if (_barWorkAudio) _barWorkAudio.Stop();
             if (shakeProgressBar) shakeProgressBar.Hide();
             if (pourStream) pourStream.Hide();
             return;
@@ -180,16 +207,27 @@ public class InteractionSystem : MonoBehaviour
             receiver = null;
         }
 
+        float? washProgress = _washStation ? Mathf.Clamp01(_washElapsed / _washStation.GlassWashSeconds) : null;
         float dt = Time.deltaTime;
-        float flow = itemMotion.Apply(
-            _heldObject.transform, _heldVessel, receiver, playerCamera, pouring, shaking, dt, out bool poseVisible);
+        float flow = itemMotion.Apply(_heldObject.transform, _heldVessel, receiver, playerCamera,
+            pouring, shaking, washProgress, dt, out bool poseVisible);
 
-        if (shaking && poseVisible) shaker.AdvanceShake(dt);
+        bool mixing = shaking && poseVisible;
+        if (mixing) shaker.AdvanceShake(dt);
         if (!float.IsPositiveInfinity(doseRemaining))
             flow *= Mathf.Lerp(MinimumPrecisionFlow, 1f,
                 Mathf.SmoothStep(0f, 1f, doseRemaining / PrecisionPourRangeMl));
 
         bool received = pourStream && pourStream.ShowPour(_heldVessel, receiver, flow);
+        BarSoundscape barAudio = BarSoundscape.For(this);
+        if (barAudio)
+        {
+            float audibleFlow = pouring && pourStream && pourStream.IsPouring ? Mathf.Clamp01(flow) : 0f;
+            Vector3 position = received && receiver ? receiver.transform.position : _heldObject.transform.position;
+            barAudio.UpdateBarWork(transform, position, received ? receiver : null, audibleFlow, mixing, ref _barWorkAudio);
+        }
+        else if (_barWorkAudio && _barWorkAudio.isPlaying)
+            _barWorkAudio.Stop();
         if (received && receiver != null)
         {
             float flowTime = Mathf.Min(dt * flow, doseRemaining / _heldVessel.VisualPourRate);
@@ -203,7 +241,9 @@ public class InteractionSystem : MonoBehaviour
         if (shakeProgressBar)
         {
             SitDownGameManager seating = _seating ? _seating.Manager : null;
-            if (shaker && shaker.isShaker && !shaker.IsShaken && shaker.HasLiquidForPour() &&
+            if (washProgress.HasValue)
+                shakeProgressBar.Show(washProgress.Value);
+            else if (shaker && shaker.isShaker && !shaker.IsShaken && shaker.HasLiquidForPour() &&
                 !CustomerSpawner.IsCustomerDialogueActive &&
                 !(seating && (seating.IsTransitioning || seating.IsSeated)))
                 shakeProgressBar.Show(shaker.ShakeProgress);
@@ -289,8 +329,10 @@ public class InteractionSystem : MonoBehaviour
             Customer occupant = station.seat.Occupant;
             return occupant && (_heldObject ? CanServe(occupant, vessel) : occupant.CanStartOrder);
         }
-        if (station.drain) return vessel && vessel.Total > 0f;
-        return station.glassTemplate && (!_heldObject || (vessel && !vessel.isShaker && vessel.Total <= 0.5f));
+        if (station.drain) return vessel && (vessel.IsDirty || vessel.Total > 0f);
+        return station.glassTemplate && (!_heldObject
+            ? CanPickUpItems
+            : vessel && !vessel.isShaker && !vessel.IsDirty && vessel.Total <= 0.5f);
     }
 
     private Container FindPourTarget(Transform eye)
@@ -343,12 +385,32 @@ public class InteractionSystem : MonoBehaviour
     {
         if ((interactionLayer.value & (1 << collider.gameObject.layer)) == 0) return null;
         Container container = collider.GetComponentInParent<Container>();
-        return container != null && container != _heldVessel && container.isActiveAndEnabled ? container : null;
+        return container && container != _heldVessel && container.isActiveAndEnabled && !container.IsDirty ? container : null;
     }
 
     private string HandlePickup(RaycastHit hit, bool usePressed, out GameObject target)
     {
         target = null;
+        if (hit.collider.GetComponentInParent<ShiftBreaker>() is ShiftBreaker breaker && breaker)
+        {
+            if (!breaker.CanUse) return breaker.Status;
+            target = breaker.gameObject;
+            if (usePressed) breaker.TryUse();
+            return UseHint("Выключить рубильник");
+        }
+
+        if (hit.collider.GetComponentInParent<ShiftFlashlight>() is ShiftFlashlight flashlight && flashlight)
+        {
+            if (!flashlight.CanCollect) return "Фонарик";
+            if (usePressed)
+            {
+                flashlight.Collect();
+                return string.Empty;
+            }
+            target = flashlight.gameObject;
+            return UseHint("Взять фонарик");
+        }
+
         if (hit.collider.TryGetComponent(out CashPayment payment))
         {
             if (usePressed)
@@ -363,13 +425,13 @@ public class InteractionSystem : MonoBehaviour
         }
 
         BarStation station = hit.collider.GetComponentInParent<BarStation>();
-        if (station && station.glassTemplate)
+        if (CanPickUpItems && station && station.glassTemplate)
         {
             if (usePressed) PickUpItem(station.TakeGlass().gameObject);
             return UseHint("Take a clean glass");
         }
 
-        if (hit.collider.CompareTag("Pickable"))
+        if (CanPickUpItems && hit.collider.CompareTag("Pickable"))
         {
             Usable vessel = hit.collider.GetComponentInParent<Usable>();
             GameObject item = vessel != null ? vessel.gameObject
@@ -379,13 +441,8 @@ public class InteractionSystem : MonoBehaviour
             return UseHint("Take " + ItemName(vessel, item));
         }
 
-        if (hit.collider.CompareTag("Door") &&
-            hit.collider.GetComponentInParent<SimpleDoor>() is SimpleDoor door)
-        {
-            if (door.CanToggle) target = door.gameObject;
-            if (usePressed) door.ToggleDoorState();
-            return UseHint("Use door");
-        }
+        string doorHint = HandleDoor(hit.collider, usePressed, out target);
+        if (!string.IsNullOrEmpty(doorHint)) return doorHint;
 
         Customer customer = GetCustomer(hit.collider, station);
         if (customer && customer.CanStartOrder)
@@ -397,16 +454,17 @@ public class InteractionSystem : MonoBehaviour
         return string.Empty;
     }
 
-    private string HandleHeldAim(RaycastHit hit, Container glass, bool usePressed, out GameObject target)
+    private string HandleHeldAim(RaycastHit hit, BarStation station, Container glass, bool usePressed, out GameObject target)
     {
-        target = null;
-        BarStation station = hit.collider.GetComponentInParent<BarStation>();
+        string doorHint = HandleDoor(hit.collider, usePressed, out target);
+        if (!string.IsNullOrEmpty(doorHint)) return doorHint;
+
         if (station && station.bottleSlot && station.bottleSlot == _heldVessel && station.bottleSlot.Home)
         {
             if (usePressed)
             {
                 ReturnBottle(station.bottleSlot);
-                PlayPlacementSound();
+                PlayPlacementSound(station.bottleSlot, station.bottleSlot.transform.position);
             }
             return UseHint("Return bottle to slot");
         }
@@ -425,15 +483,21 @@ public class InteractionSystem : MonoBehaviour
 
         if (station && station.drain && glass && glass.Total > 0f)
         {
-            if (usePressed) glass.Clear();
+            if (usePressed)
+            {
+                BarSoundscape audio = BarSoundscape.For(this);
+                if (audio) audio.PlayDrain(hit.point, Mathf.Clamp01(glass.Total / glass.capacity));
+                glass.Clear();
+            }
             return UseHint(glass.isShaker ? "Empty shaker" : "Empty glass");
         }
 
-        if (station && station.glassTemplate && glass && !glass.isShaker && glass.Total <= 0.5f)
+        if (station && station.glassTemplate && glass && !glass.isShaker && !glass.IsDirty && glass.Total <= 0.5f)
         {
             if (usePressed)
             {
                 GameObject returned = _heldObject;
+                PlayPlacementSound(glass, hit.point);
                 ReleaseHeldItem();
                 Destroy(returned);
             }
@@ -450,6 +514,44 @@ public class InteractionSystem : MonoBehaviour
         return string.Empty;
     }
 
+    private string UpdateGlassWash(BarStation station, Container glass, Vector3 position)
+    {
+        bool holding = Input.GetKey(interactionKeyBind);
+        if (_washStation != station || !holding) ResetGlassWash();
+        if (holding)
+        {
+            _washStation = station;
+            _washElapsed += Time.deltaTime;
+            if (_washElapsed >= station.GlassWashSeconds && station.TryWashGlass(glass))
+            {
+                ResetGlassWash();
+                return string.Empty;
+            }
+
+            BarSoundscape audio = BarSoundscape.For(this);
+            if (audio) audio.PlayGlassWash(transform, position, ref _glassWashAudio);
+        }
+        return "Hold " + UseHint("Wash glass");
+    }
+
+    private void ResetGlassWash()
+    {
+        _washStation = null;
+        _washElapsed = 0f;
+        if (_glassWashAudio && _glassWashAudio.isPlaying) _glassWashAudio.Stop();
+    }
+
+    private string HandleDoor(Collider collider, bool usePressed, out GameObject target)
+    {
+        target = null;
+        if (!collider.CompareTag("Door") || !(collider.GetComponentInParent<SimpleDoor>() is SimpleDoor door))
+            return string.Empty;
+
+        if (door.CanToggle) target = door.gameObject;
+        if (usePressed) door.ToggleDoorState();
+        return UseHint(door.InteractionLabel);
+    }
+
     private static Customer GetCustomer(Collider collider, BarStation station)
     {
         return station && station.seat ? station.seat.Occupant : collider.GetComponentInParent<Customer>();
@@ -457,11 +559,12 @@ public class InteractionSystem : MonoBehaviour
 
     private static bool CanServe(Customer customer, Container glass)
     {
-        return customer && customer.CanServe && glass && !glass.isShaker && glass.Total >= 1f;
+        return customer && customer.CanServe && glass && !glass.isShaker && !glass.IsDirty && glass.Total >= 1f;
     }
 
     private static string ItemName(Usable vessel, GameObject item)
     {
+        if (vessel is Container glass && glass.IsDirty) return "dirty glass";
         return vessel is Bottle bottle && bottle.ingredient ? bottle.ingredient.displayName : item.name;
     }
 
@@ -500,7 +603,8 @@ public class InteractionSystem : MonoBehaviour
         if (!customer.TryServe(glass)) return;
         GameObject served = _heldObject;
         ReleaseHeldItem();
-        customer.TakeServedGlass(served);
+        customer.TakeServedGlass(glass);
+        PlayPlacementSound(glass, served.transform.position, .64f);
     }
 
     private void ReturnBottle(Bottle bottle)
@@ -514,6 +618,7 @@ public class InteractionSystem : MonoBehaviour
         if (!item || !playerCamera) return;
 
         _heldObject = item;
+        if (item.TryGetComponent(out BarPropImpact impact)) impact.Disarm();
         _heldVessel = item.GetComponentInChildren<Usable>();
         if (_heldVessel is Bottle deliveredBottle) deliveredBottle.ReleaseFromDeliveryPoint();
         _heldBody = item.GetComponent<Rigidbody>();
@@ -543,7 +648,10 @@ public class InteractionSystem : MonoBehaviour
         }
 
         itemMotion.Begin(item.transform, playerCamera, playerCamera.transform.root);
-        if (source && R.Instance && R.Instance.takeClip) source.PlayOneShot(R.Instance.takeClip);
+        BarSoundscape audio = BarSoundscape.For(this);
+        if ((!audio || !audio.PlayProp(_heldVessel, item.transform.position, true, .75f)) &&
+            source && R.Instance && R.Instance.takeClip)
+            source.PlayOneShot(R.Instance.takeClip);
     }
 
     private void PlaceItem(Vector3 point)
@@ -552,14 +660,17 @@ public class InteractionSystem : MonoBehaviour
         Quaternion rotation = _heldVessel != null ? Quaternion.identity : item.transform.rotation;
         item.transform.SetPositionAndRotation(point, rotation);
         item.transform.position += Vector3.up * (point.y - GetVisualBounds(item).min.y);
+        Usable placed = _heldVessel;
         ReleaseHeldItem();
 
-        PlayPlacementSound();
+        PlayPlacementSound(placed, point);
     }
 
-    private void PlayPlacementSound()
+    private void PlayPlacementSound(Usable vessel, Vector3 position, float gain = 1f)
     {
-        if (source && R.Instance && R.Instance.placeClip) source.PlayOneShot(R.Instance.placeClip);
+        BarSoundscape audio = BarSoundscape.For(this);
+        if ((!audio || !audio.PlayProp(vessel, position, false, gain)) && source && R.Instance && R.Instance.placeClip)
+            source.PlayOneShot(R.Instance.placeClip, gain);
     }
 
     private void HandleThrow()
@@ -574,21 +685,36 @@ public class InteractionSystem : MonoBehaviour
 
         if (Input.GetKeyUp(throwKeyBind))
         {
-            ReleaseHeldItem();
+            ReleaseForThrow();
             return;
         }
 
         _throwTime += Time.deltaTime;
         if (_throwTime < 1f) return;
 
-        Rigidbody thrownBody = _heldBody;
-        ReleaseHeldItem();
+        Rigidbody thrownBody = ReleaseForThrow();
         if (thrownBody && !thrownBody.isKinematic)
             thrownBody.AddForce(playerCamera.transform.forward * throwForce, ForceMode.Impulse);
     }
 
+    private Rigidbody ReleaseForThrow()
+    {
+        Rigidbody body = _heldBody;
+        Usable vessel = _heldVessel;
+        ReleaseHeldItem();
+        if (body && !body.isKinematic && BarSoundscape.For(this))
+        {
+            if (!body.TryGetComponent(out BarPropImpact impact))
+                impact = body.gameObject.AddComponent<BarPropImpact>();
+            impact.Arm(vessel);
+        }
+        return body;
+    }
+
     private void ReleaseHeldItem()
     {
+        ResetGlassWash();
+        if (_barWorkAudio) _barWorkAudio.Stop();
         if (pourStream) pourStream.Hide();
         itemMotion.Release();
 

@@ -76,8 +76,6 @@ MonoBehaviour:
   orderLabel: {fileID: 0}
   patience: 90
   minScoreToPay: 0.3
-  tipScore: 0.9
-  tipPercent: 0.2
   walkSpeed: 1.45
   turnSpeed: 440
   walkAcceleration: 4.5

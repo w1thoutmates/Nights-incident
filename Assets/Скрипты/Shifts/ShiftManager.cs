@@ -26,6 +26,7 @@ public sealed class ShiftManager : MonoBehaviour
 
     [SerializeField] private CustomerSpawner spawner;
     [SerializeField] private BarPhone phone;
+    [SerializeField] private ShiftBreaker closingBreaker;
     [SerializeField] private List<Day> days = new List<Day>();
     [Tooltip("Временная клавиша. None отключает её, если закрытие вызывается через TryCloseShift().")]
     [SerializeField] private KeyCode closeShiftKey = KeyCode.Return;
@@ -58,6 +59,7 @@ public sealed class ShiftManager : MonoBehaviour
             spawner.PrepareShift(day.preset);
 
             if (phone) yield return phone.BeginShift(DayNumber);
+            if (i == 1 && closingBreaker) yield return closingBreaker.WaitForPowerCheck();
             yield return PlayEvents(day, StoryTrigger.BeforeService);
 
             var serviceEvents = day.events
@@ -91,6 +93,8 @@ public sealed class ShiftManager : MonoBehaviour
             CanCloseShift = true;
             yield return new WaitWhile(() => CanCloseShift);
             if (Objectives) Objectives.ResetAll();
+            if (closingBreaker && i + 1 < days.Count)
+                yield return closingBreaker.StartNextShift(DayNumber + 1);
         }
 
         IsCampaignComplete = true;
@@ -99,14 +103,15 @@ public sealed class ShiftManager : MonoBehaviour
 
     private void Update()
     {
-        if (CanCloseShift && !(phone && phone.ConsumesInput) && closeShiftKey != KeyCode.None && Input.GetKeyDown(closeShiftKey))
+        if (!closingBreaker && CanCloseShift && !(phone && phone.ConsumesInput) && closeShiftKey != KeyCode.None && Input.GetKeyDown(closeShiftKey))
             TryCloseShift();
     }
 
-    // Call this from the door-closing interaction once the doors have been closed.
+    // Called by the configured closing interaction.
     public bool TryCloseShift()
     {
-        if (!CanCloseShift) return false;
+        if (!CanCloseShift || (closingBreaker && closingBreaker.WaitsForBusStop && !closingBreaker.CanLeaveAtBusStop))
+            return false;
         CanCloseShift = false;
         return true;
     }
@@ -120,12 +125,18 @@ public sealed class ShiftManager : MonoBehaviour
 
     private IEnumerator PlayEvent(StoryCue cue)
     {
-        var context = new ShiftStoryContext(DayNumber, spawner.PlannedServedCount, spawner.PlannedGuestCount, GameManager.Instance);
+        var context = new ShiftStoryContext(DayNumber, spawner.PlannedServedCount, spawner.PlannedGuestCount,
+            GameManager.Instance, spawner.GuestGlasses);
         yield return cue.story.Play(context);
     }
 
     private void ShowCloseObjective()
     {
+        if (closingBreaker)
+        {
+            closingBreaker.ShowClosingObjective();
+            return;
+        }
         if (!Objectives) return;
         Objectives.ResetAll();
         Objectives.SetBigRedText("Закрыть смену");

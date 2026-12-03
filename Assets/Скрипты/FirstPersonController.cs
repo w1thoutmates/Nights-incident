@@ -104,6 +104,20 @@ using UnityEngine.InputSystem;
        private const float _threshold = 0.01f;
 
        internal bool PhoneControlsLocked { get; set; }
+       internal bool ShiftControlsLocked { get; set; }
+
+       internal void MoveToShiftEntry(Transform entry)
+       {
+           _controller.enabled = false;
+           transform.SetPositionAndRotation(entry.position, entry.rotation);
+           _controller.enabled = true;
+           _verticalVelocity = 0f;
+           _speed = 0f;
+           _cinemachineTargetPitch = 0f;
+           if (_input != null) _input.jump = false;
+           if (CinemachineCameraTarget) CinemachineCameraTarget.transform.localRotation = Quaternion.identity;
+           if (cinemachineCamera) cinemachineCamera.PreviousStateIsValid = false;
+       }
 
        public void BeginDialogueFocus(Customer customer)
        {
@@ -197,7 +211,7 @@ using UnityEngine.InputSystem;
               return;
           }
 
-          if (PhoneControlsLocked || DialogueManager.PlayerIsChoosing)
+          if (PhoneControlsLocked || ShiftControlsLocked || DialogueManager.PlayerIsChoosing)
           {
               _input.jump = false;
               JumpAndGravity();
@@ -222,7 +236,7 @@ using UnityEngine.InputSystem;
               return;
           }
 
-          if (!PhoneControlsLocked && !DialogueManager.PlayerIsChoosing) CameraRotation();
+          if (!PhoneControlsLocked && !ShiftControlsLocked && !DialogueManager.PlayerIsChoosing) CameraRotation();
        }
 
        private void UpdateDialogueFocus()
@@ -266,6 +280,9 @@ using UnityEngine.InputSystem;
           }
        }
 
+       private AudioSource _stepAudio;
+       private float _stepDistance;
+
        private void Move()
        {
           float targetSpeed = MoveSpeed;
@@ -303,7 +320,25 @@ using UnityEngine.InputSystem;
              inputDirection = transform.right * _input.move.x + transform.forward * _input.move.y;
           }
 
+          Vector3 previousPosition = transform.position;
           _controller.Move(inputDirection.normalized * (_speed * Time.deltaTime) + new Vector3(0.0f, _verticalVelocity, 0.0f) * Time.deltaTime);
+
+          if (!_controller.isGrounded || _input.move == Vector2.zero)
+          {
+              _stepDistance = 0f;
+              return;
+          }
+
+          BarSoundscape audio = BarSoundscape.For(this);
+          if (audio)
+          {
+              Bounds bounds = _controller.bounds;
+              Vector3 feet = new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
+              float strideScale = _isCrouching ? .86f : 1f;
+              float volumeScale = _isCrouching ? .46f : _input.sprint ? 1.2f : 1f;
+              audio.Step(transform, feet, transform.position - previousPosition, true, strideScale,
+                  volumeScale, ref _stepDistance, ref _stepAudio);
+          }
        }
 
        private void HandleCrouch()

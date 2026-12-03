@@ -1,0 +1,17 @@
+fileFormatVersion: 2
+guid: d09ae2ed677845288dab375050afb6b5
+ScriptedImporter:
+  internalIDToNameTable: []
+  externalObjects: {}
+  serializedVersion: 2
+  userData: NVIDIA SimReady cleaning_sponge_c01 (CC BY 4.0)
+  assetBundleName:
+  assetBundleVariant:
+  script: {fileID: 11500000, guid: 804e1ce4c496647cfa3f1a1134187c71, type: 3}
+  _removeEmptyRootObjects: 0
+  _scaleFactor: 1
+  _readWriteEnabled: 0
+  _generateColliders: 0
+  _addColliders: 0
+  _texturesReadWriteEnabled: 0
+  _useSceneNameIdentifier: 0
