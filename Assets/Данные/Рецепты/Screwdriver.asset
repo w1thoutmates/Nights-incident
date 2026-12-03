@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 612e7d4bfb14a614699834e4ae8f1b75, type: 3}
   m_Name: Screwdriver
   m_EditorClassIdentifier: 
-  drinkName: Screwdriver
+  drinkName: "\u0412\u043E\u0434\u043A\u0430 \u0441 \u0441\u043E\u043A\u043E\u043C"
   entries:
   - ingredient: {fileID: 11400000, guid: e552169c4a094963a4a7d816673881d9, type: 2}
     ml: 50

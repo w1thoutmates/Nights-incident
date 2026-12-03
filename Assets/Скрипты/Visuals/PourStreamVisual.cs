@@ -140,14 +140,51 @@ public sealed class PourStreamVisual : MonoBehaviour
 
         Color color = _source.GetLiquidColor();
         color.a *= opacity;
+        float scroll = Time.time * scrollSpeed * Mathf.Lerp(1.2f, 0.65f, viscosity);
+        float radius = streamRadius * Mathf.Lerp(0.5f, 1f, Mathf.Sqrt(flow)) * Mathf.Lerp(0.8f, 1.55f, viscosity);
+        RenderStream(points, radius, contactNormal, color, scroll, flow);
+        return received;
+    }
+
+    internal void ShowFaucet(Vector3 outlet, Vector3 direction, float surfaceHeight, Color color, float flow)
+    {
+        if (!_renderer || !isActiveAndEnabled) return;
+
+        float fall = outlet.y - surfaceHeight;
+        if (fall <= .001f)
+        {
+            Hide();
+            return;
+        }
+
+        Vector3 launch = direction * launchSpeed * Mathf.Lerp(.35f, 1f, flow);
+        Vector3 horizontal = Vector3.ProjectOnPlane(launch, Vector3.up);
+        float travelTime = (launch.y + Mathf.Sqrt(launch.y * launch.y + 2f * gravity * fall)) / gravity;
+        for (int i = 0; i <= Segments; i++)
+        {
+            float fraction = i / (float)Segments;
+            float time = travelTime * fraction;
+            float phase = (Time.time - time) * 13f;
+            Vector3 ripple = new Vector3(Mathf.PerlinNoise(phase, 1.4f) - .5f, 0f,
+                Mathf.PerlinNoise(2.7f, phase) - .5f);
+            _path[i] = outlet + horizontal * time + Vector3.up * (launch.y * time - .5f * gravity * time * time)
+                + ripple * (streamRadius * fraction * 1.6f);
+        }
+
+        RenderStream(_path.Length, streamRadius * Mathf.Sqrt(flow), Vector3.up,
+            color, Time.time * scrollSpeed, flow, rippling: true);
+    }
+
+    private void RenderStream(int points, float radius, Vector3 contactNormal, Color color, float scroll,
+        float flow, bool rippling = false)
+    {
         _properties.SetColor(LiquidColor, color);
-        _properties.SetFloat(FlowScroll, Time.time * scrollSpeed * Mathf.Lerp(1.2f, 0.65f, viscosity));
+        _properties.SetFloat(FlowScroll, scroll);
         _renderer.SetPropertyBlock(_properties);
 
         Matrix4x4 toMesh = _renderer.transform.worldToLocalMatrix;
-        float radius = streamRadius * Mathf.Lerp(0.5f, 1f, Mathf.Sqrt(flow)) * Mathf.Lerp(0.8f, 1.55f, viscosity);
-        BuildTube(points, toMesh, radius, contactNormal != Vector3.zero);
-        BuildSplash(_path[points - 1], contactNormal, toMesh, flow);
+        BuildTube(points, toMesh, radius, contactNormal != Vector3.zero, rippling);
+        BuildSplash(_path[points - 1], contactNormal, toMesh, flow, rippling);
 
         _mesh.SetVertices(_vertices);
         _mesh.SetUVs(0, _uv);
@@ -155,7 +192,6 @@ public sealed class PourStreamVisual : MonoBehaviour
         // culling bounds from the generated geometry before making it visible.
         _mesh.RecalculateBounds();
         _renderer.enabled = true;
-        return received;
     }
 
     private int TraceStream(Vector3 start, Vector3 launch, Vector3 acceleration,
@@ -323,7 +359,7 @@ public sealed class PourStreamVisual : MonoBehaviour
             (receiver != null && colliderTransform.IsChildOf(receiver.transform));
     }
 
-    private void BuildTube(int points, Matrix4x4 toMesh, float radius, bool contact)
+    private void BuildTube(int points, Matrix4x4 toMesh, float radius, bool contact, bool rippling)
     {
         Vector3 side = Vector3.zero;
         float distance = 0f;
@@ -345,6 +381,7 @@ public sealed class PourStreamVisual : MonoBehaviour
             Vector3 other = Vector3.Cross(tangent, side);
             float t = index / (points - 1f);
             float width = i >= points ? 0f : radius * Mathf.Lerp(1f, 0.72f, t);
+            if (rippling) width *= 1f + .42f * t * (Mathf.PerlinNoise(distance * 145f - Time.time * 17f, .7f) - .5f);
             if (i == points - 1) width *= contact ? 0f : 0.35f;
 
             for (int s = 0; s <= Sides; s++)
@@ -357,12 +394,12 @@ public sealed class PourStreamVisual : MonoBehaviour
         }
     }
 
-    private void BuildSplash(Vector3 point, Vector3 normal, Matrix4x4 toMesh, float flow)
+    private void BuildSplash(Vector3 point, Vector3 normal, Matrix4x4 toMesh, float flow, bool rippling)
     {
         Vector3 right = Vector3.Cross(normal, Vector3.forward).normalized;
         if (right == Vector3.zero) right = Vector3.right;
         Vector3 forward = Vector3.Cross(right, normal);
-        float strength = Mathf.Lerp(0.5f, 1f, flow);
+        float strength = rippling ? Mathf.Sqrt(flow) : Mathf.Lerp(0.5f, 1f, flow);
 
         for (int i = 0; i < Droplets; i++)
         {

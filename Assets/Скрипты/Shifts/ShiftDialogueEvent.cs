@@ -5,6 +5,7 @@ public sealed class ShiftDialogueEvent : ShiftStoryEvent
 {
     [SerializeField] private DialogueData[] lines;
     [SerializeField, Min(0f)] private float letterDelay = 0.025f;
+    [SerializeField, Min(-1f)] private float holdSeconds = -1f;
 
     public override IEnumerator Play(ShiftStoryContext context)
     {
@@ -15,6 +16,6 @@ public sealed class ShiftDialogueEvent : ShiftStoryEvent
             yield break;
         }
 
-        yield return dialogue.TypeDialogueRoutine(lines, letterDelay);
+        yield return dialogue.TypeDialogueRoutine(lines, letterDelay, holdSeconds);
     }
 }

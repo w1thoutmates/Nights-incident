@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Animations;
 using UnityEngine.Playables;
@@ -15,6 +16,10 @@ public sealed class VisitorPose : MonoBehaviour
     [SerializeField] private AnimationClip standUp;
     [SerializeField] private AnimationClip drinking;
     [SerializeField, Min(.1f)] private float walkClipSpeed = 1.51f;
+    // Heel contacts in the imported Standard Walk cycle (35 frames).
+    [SerializeField, Range(0f, 1f)] private float leftFootContact = 10f / 35f;
+    [SerializeField, Range(0f, 1f)] private float rightFootContact = 27f / 35f;
+    [SerializeField, Min(0f)] private float groundProbeRange = .3f;
     [SerializeField] private Vector3 seatedHips;
     [SerializeField] private Vector3 sitDownEndOffset;
     [SerializeField] private Vector3 standUpEndOffset;
@@ -27,6 +32,7 @@ public sealed class VisitorPose : MonoBehaviour
     public bool IsDrinking { get; set; }
     public bool IsTalking { get; set; }
     public Vector3? LookTarget { get; set; }
+    internal Vector3? MenuLookTarget { get; set; }
     internal CustomerSpawner Spawner { private get; set; }
     internal VisitorPose DrinkingPartner { get; set; }
     internal float? ConversationReadySince { get; private set; }
@@ -34,12 +40,15 @@ public sealed class VisitorPose : MonoBehaviour
         (_motion == Motion.SeatedIdle || _motion == Motion.Talk || _motion == Motion.SitDown ||
          (_motion == Motion.StandUp && !Finished(Motion.StandUp)));
     public bool IsFinishingGesture => _sipping;
+    internal bool HasAnimatedWalk => _graph.IsValid() && isActiveAndEnabled && _leftFoot && _rightFoot;
     public Vector3? EyePosition => _head ? _head.position + transform.up * .085f + transform.forward * .065f : null;
 
     private const float BlendTime = .22f;
+    private const float WalkThreshold = .06f;
     private const float DrinkStart = .19f;
     private const float DrinkEnd = .68f;
     private readonly float[] _weights = new float[6];
+    private readonly RaycastHit[] _floorHits = new RaycastHit[16];
     private PlayableGraph _graph;
     private AnimationMixerPlayable _body;
     private AnimationLayerMixerPlayable _layers;
@@ -49,6 +58,13 @@ public sealed class VisitorPose : MonoBehaviour
     private Transform _visualRoot;
     private Transform _head;
     private Transform _hips;
+    private Transform _leftFoot;
+    private Transform _rightFoot;
+    private SkinnedMeshRenderer _bodyRenderer;
+    private Mesh _groundingMesh;
+    private List<Vector3> _groundingVertices;
+    private float _floorOffset;
+    private float _floorOffsetVelocity;
     private Transform _upperArm;
     private Transform _forearm;
     private Transform _hand;
@@ -56,7 +72,6 @@ public sealed class VisitorPose : MonoBehaviour
     private Vector3 _rootRest;
     private Quaternion _palmToWrist;
     private Motion _motion;
-    private float _walkBlend;
     private float _grip;
     private Vector3 _headForward;
     private Quaternion _lookOffset = Quaternion.identity;
@@ -64,6 +79,7 @@ public sealed class VisitorPose : MonoBehaviour
     private float _nextSip;
     private bool _sipping;
     private AudioSource _conversationAudio;
+    private AudioSource _stepAudio;
 
     private void Awake()
     {
@@ -74,10 +90,19 @@ public sealed class VisitorPose : MonoBehaviour
         _rootRest = _visualRoot.localPosition;
         _head = animator.GetBoneTransform(HumanBodyBones.Head);
         _hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+        _leftFoot = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
+        _rightFoot = animator.GetBoneTransform(HumanBodyBones.RightFoot);
         _upperArm = animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
         _forearm = animator.GetBoneTransform(HumanBodyBones.LeftLowerArm);
         _hand = animator.GetBoneTransform(HumanBodyBones.LeftHand);
         if (!_head || !_hips || !_upperArm || !_forearm || !_hand) return;
+        _bodyRenderer = animator.GetComponentInChildren<SkinnedMeshRenderer>();
+        if (_bodyRenderer && _bodyRenderer.sharedMesh)
+        {
+            _groundingMesh = new Mesh();
+            _groundingMesh.MarkDynamic();
+            _groundingVertices = new List<Vector3>(_bodyRenderer.sharedMesh.vertexCount);
+        }
 
         _headForward = _head.InverseTransformDirection(transform.forward);
         Transform finger = animator.GetBoneTransform(HumanBodyBones.LeftMiddleProximal);
@@ -133,13 +158,24 @@ public sealed class VisitorPose : MonoBehaviour
         float dt = Time.deltaTime;
         UpdateMotion(dt);
         float sip = UpdateSip(dt);
+        AnimationClipPlayable walkPlayable = _clips[(int)Motion.Walk];
+        double previousWalkTime = walkPlayable.GetTime();
 
         _visualRoot.localPosition = _rootRest;
         _graph.Evaluate(dt);
         AlignToSeat();
+        AlignToGround(dt);
         UpdateLook(dt, sip);
         if (_glass) PositionGlass(dt, sip);
         BarSoundscape audio = BarSoundscape.For(this);
+        if (audio && HasAnimatedWalk && _motion == Motion.Walk && _body.GetInputWeight((int)Motion.Walk) > .5f)
+        {
+            double walkTime = walkPlayable.GetTime();
+            if (PassedContact(previousWalkTime, walkTime, leftFootContact))
+                audio.GuestStep(transform, FloorPoint(_leftFoot), ref _stepAudio);
+            else if (PassedContact(previousWalkTime, walkTime, rightFootContact))
+                audio.GuestStep(transform, FloorPoint(_rightFoot), ref _stepAudio);
+        }
         if (audio)
             audio.GuestVoice(transform, EyePosition ?? transform.position, _motion == Motion.Talk &&
                 IsTalking && !_sipping && DrinkingPartner && DrinkingPartner.isActiveAndEnabled,
@@ -175,7 +211,7 @@ public sealed class VisitorPose : MonoBehaviour
         }
         else
         {
-            next = MoveSpeed > .06f ? Motion.Walk : Motion.Idle;
+            next = MoveSpeed > WalkThreshold ? Motion.Walk : Motion.Idle;
         }
 
         if (next != Motion.SeatedIdle && next != Motion.Talk)
@@ -191,21 +227,64 @@ public sealed class VisitorPose : MonoBehaviour
         }
 
         float speedRatio = MoveSpeed / walkClipSpeed;
-        _walkBlend = Mathf.MoveTowards(_walkBlend, Mathf.Clamp01(speedRatio * 1.6f), dt / BlendTime);
-        _clips[(int)Motion.Walk].SetSpeed(Mathf.Clamp(speedRatio, .25f, 1.5f));
+        float walkBlend = next == Motion.Walk ? Mathf.Clamp01(speedRatio * 1.6f) : 0f;
+        _clips[(int)Motion.Walk].SetSpeed(next == Motion.Walk ? speedRatio : 0f);
         bool locomotion = next == Motion.Idle || next == Motion.Walk;
         float total = 0f;
         for (int i = 0; i < _weights.Length; i++)
         {
             float target = i == (int)next ? 1f : 0f;
-            if (locomotion && i == (int)Motion.Idle) target = 1f - _walkBlend;
-            if (locomotion && i == (int)Motion.Walk) target = _walkBlend;
+            if (locomotion && i == (int)Motion.Idle) target = 1f - walkBlend;
+            if (locomotion && i == (int)Motion.Walk) target = walkBlend;
             _weights[i] = Mathf.MoveTowards(_weights[i], target, dt / BlendTime);
             total += _weights[i];
         }
         for (int i = 0; i < _weights.Length; i++)
             _body.SetInputWeight(i, _weights[i] / total);
         _clips[(int)Motion.Talk].SetSpeed(_weights[(int)Motion.Talk] > 0f ? 1f : 0f);
+    }
+
+    private bool PassedContact(double previous, double current, float phase) =>
+        System.Math.Floor(current / walk.length - phase) > System.Math.Floor(previous / walk.length - phase);
+
+    private Vector3 FloorPoint(Transform foot)
+    {
+        Vector3 point = foot.position;
+        point.y = transform.position.y + _floorOffset;
+        return point;
+    }
+
+    private void AlignToGround(float dt)
+    {
+        float weight = _body.GetInputWeight((int)Motion.Idle) + _body.GetInputWeight((int)Motion.Walk);
+        if (!_groundingMesh || !_bodyRenderer || weight <= 0f) return;
+
+        Vector3 origin = transform.position;
+        float nearest = float.PositiveInfinity;
+        int count = Physics.RaycastNonAlloc(origin + Vector3.up * groundProbeRange, Vector3.down, _floorHits,
+            groundProbeRange * 2f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+        float targetOffset = 0f;
+        for (int i = 0; i < count; i++)
+        {
+            RaycastHit hit = _floorHits[i];
+            if (hit.distance >= nearest || !BarSoundscape.IsGroundContact(hit)) continue;
+            nearest = hit.distance;
+            targetOffset = hit.point.y - origin.y;
+        }
+        if (dt > 0f)
+            _floorOffset = Mathf.SmoothDamp(_floorOffset, targetOffset, ref _floorOffsetVelocity, .06f,
+                Mathf.Infinity, dt);
+
+        // Use the skinned vertices because the renderer bounds can extend below the actual shoes.
+        _bodyRenderer.BakeMesh(_groundingMesh);
+        _groundingMesh.GetVertices(_groundingVertices);
+        if (_groundingVertices.Count == 0) return;
+        Matrix4x4 toWorld = _bodyRenderer.localToWorldMatrix;
+        float soleHeight = float.PositiveInfinity;
+        foreach (Vector3 vertex in _groundingVertices)
+            soleHeight = Mathf.Min(soleHeight, toWorld.m10 * vertex.x + toWorld.m11 * vertex.y +
+                toWorld.m12 * vertex.z + toWorld.m13);
+        _visualRoot.position += Vector3.up * ((origin.y + _floorOffset - soleHeight) * weight);
     }
 
     private bool Finished(Motion motion)
@@ -267,7 +346,11 @@ public sealed class VisitorPose : MonoBehaviour
     private void UpdateLook(float dt, float sip)
     {
         Quaternion targetOffset = Quaternion.identity;
-        if (Spawner && Spawner.TryGetPlayerLookDirection(transform, EyePosition.Value, out Vector3 direction))
+        if (MenuLookTarget.HasValue)
+        {
+            targetOffset = GetLookRotation(transform.InverseTransformDirection(MenuLookTarget.Value - _head.position));
+        }
+        else if (Spawner && Spawner.TryGetPlayerLookDirection(transform, EyePosition.Value, out Vector3 direction))
         {
             Quaternion facing = GetLookRotation(transform.InverseTransformDirection(direction));
             // Correct the evaluated head pose so clip motion does not pull the gaze away from the player.
@@ -330,5 +413,6 @@ public sealed class VisitorPose : MonoBehaviour
     {
         if (_graph.IsValid()) _graph.Destroy();
         if (_drinkMask) Destroy(_drinkMask);
+        if (_groundingMesh) Destroy(_groundingMesh);
     }
 }

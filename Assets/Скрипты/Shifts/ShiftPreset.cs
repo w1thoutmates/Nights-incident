@@ -28,6 +28,8 @@ public sealed class ShiftVisit
     public RecipeData recipe;
     public bool overrideDrinkTime;
     [Min(0)] public int drinkSeconds = 24;
+    [Tooltip("Разговор у стойки после расчёта, перед тем как гость уйдёт с напитком.")]
+    public DialogueData[] afterPaymentDialogue;
 }
 
 [CreateAssetMenu(menuName = "Bar/Shift Preset")]
@@ -95,7 +97,7 @@ public sealed class ShiftPreset : ScriptableObject
             ShiftVisit visit = visits[i];
             RecipeData recipe = visit.orderMode == ShiftOrderMode.Fixed ? visit.recipe : null;
             int seconds = visit.overrideDrinkTime ? visit.drinkSeconds : drinkTime.value;
-            result[i] = new PlannedVisit(visit.guest, recipe, seconds);
+            result[i] = new PlannedVisit(visit.guest, recipe, seconds, visit.afterPaymentDialogue);
         }
         return result;
     }
@@ -105,12 +107,14 @@ public sealed class ShiftPreset : ScriptableObject
         internal readonly Customer Guest;
         internal readonly RecipeData Recipe;
         internal readonly int DrinkSeconds;
+        internal readonly DialogueData[] AfterPaymentDialogue;
 
-        internal PlannedVisit(Customer guest, RecipeData recipe, int drinkSeconds)
+        internal PlannedVisit(Customer guest, RecipeData recipe, int drinkSeconds, DialogueData[] afterPaymentDialogue)
         {
             Guest = guest;
             Recipe = recipe;
             DrinkSeconds = drinkSeconds;
+            AfterPaymentDialogue = afterPaymentDialogue;
         }
     }
 }

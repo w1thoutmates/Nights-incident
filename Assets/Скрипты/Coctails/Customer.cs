@@ -56,14 +56,14 @@ public class Customer : MonoBehaviour
 
     public BarSeat Seat { get; set; }
     internal int GuestIndex { get; private set; }
-    public string GuestLabel => Seat ? $"Guest {GuestIndex + 1} / {Seat.name}" : $"Guest {GuestIndex + 1}";
+    public string GuestLabel => $"Гость №{GuestIndex + 1}";
     internal Transform LoungeSpot => _phase == VisitPhase.Drinking && _loungeSeat != null && _loungeSeat.IsUsable
         ? _loungeSeat.anchor : null;
     internal Transform LoungeTable => LoungeSpot ? _loungeSeat.conversationTable : null;
     internal Vector3 SocialFocus => FocusPosition;
     internal bool CanStillComeToLounge => !_leaving && _phase != VisitPhase.Drinking;
-    internal bool IsOpenToConversation => !_isPlanned || (_spawner.ConversationSeconds > 0 &&
-        (!_conversationUntil.HasValue || Time.time < _conversationUntil.Value));
+    internal bool IsOpenToConversation => !_leaving && (!_isPlanned || (_spawner.ConversationSeconds > 0 &&
+        (!_conversationUntil.HasValue || Time.time < _conversationUntil.Value)));
     public bool IsServed { get; private set; }
     public bool IsOrdering => _spawner && _phase == VisitPhase.Ordering;
     public bool CanStartOrder => _spawner && _spawner.UsesManualOrder &&
@@ -73,6 +73,7 @@ public class Customer : MonoBehaviour
         (eyeTarget ? eyeTarget.position : transform.position + Vector3.up * 1.57f);
 
     private CustomerSpawner _spawner;
+    private Transform[] _streetPath;
     private bool _isPlanned;
     private int _plannedDrinkSeconds;
     private float? _conversationUntil;
@@ -88,9 +89,11 @@ public class Customer : MonoBehaviour
     private SimpleDoor _passageDoor;
     private AudioSource _stepAudio;
 
-    internal void BeginVisit(CustomerSpawner spawner, BarSeat seat, RecipeData recipe, int guestIndex, int? plannedDrinkSeconds)
+    internal void BeginVisit(CustomerSpawner spawner, BarSeat seat, RecipeData recipe, int guestIndex,
+        int? plannedDrinkSeconds, Transform[] streetPath)
     {
         _spawner = spawner;
+        _streetPath = streetPath;
         if (pose) pose.Spawner = spawner;
         _isPlanned = plannedDrinkSeconds.HasValue;
         _plannedDrinkSeconds = plannedDrinkSeconds.GetValueOrDefault();
@@ -145,6 +148,14 @@ public class Customer : MonoBehaviour
         return true;
     }
 
+    internal void FaceDialoguePartner(Vector3 position)
+    {
+        Vector3 direction = Vector3.ProjectOnPlane(position - transform.position, Vector3.up);
+        if (direction.sqrMagnitude <= 0.0004f) return;
+        transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(direction),
+            turnSpeed * Time.unscaledDeltaTime);
+    }
+
     public void TakeServedGlass(Container glass)
     {
         if (!glass) return;
@@ -181,21 +192,37 @@ public class Customer : MonoBehaviour
     private IEnumerator Visit()
     {
         BarSeat serviceSeat = Seat;
+        Transform[] entryPath = _spawner.entryPath;
+        int outsideApproach = FindWaypoint(entryPath, _spawner.entryDoorApproach);
+        int insideApproach = FindWaypoint(entryPath, _spawner.exitDoorApproach);
+        if (outsideApproach < 0) outsideApproach = 0;
+        if (insideApproach <= outsideApproach) insideApproach = entryPath.Length - 1;
+        var sidewalk = new List<Vector3>(_streetPath.Length + 1);
+        for (int i = _streetPath.Length - 1; i >= 0; i--)
+            if (_streetPath[i]) sidewalk.Add(_streetPath[i].position);
+        sidewalk.Add(entryPath[0].position);
+        yield return WalkRoute(sidewalk);
         yield return ClaimRoute();
+        yield return WalkPath(entryPath, 1, outsideApproach + 1);
         yield return OpenDoor();
-        yield return WalkPath(_spawner.entryPath);
+        yield return WalkPath(entryPath, outsideApproach + 1, insideApproach + 1);
         CloseDoor();
+
+        List<Vector3> serviceRoute;
+        while ((serviceRoute = FindIndoorRoute(transform.position, serviceSeat.Position, out _)) == null)
+            yield return new WaitForSeconds(.25f);
+        yield return WalkRoute(serviceRoute);
+        yield return TurnTowards(serviceSeat.Rotation * Vector3.forward);
+        _spawner.FinishArrival(this);
+
         if (_spawner.menuLookTarget)
         {
+            if (pose) pose.MenuLookTarget = _spawner.menuLookTarget.position;
             yield return TurnTowards(_spawner.menuLookTarget.position - transform.position);
-            if (pose) pose.LookTarget = _spawner.menuLookTarget.position;
         }
         yield return new WaitForSeconds(_spawner.menuPause);
-        if (pose) pose.LookTarget = null;
-        yield return WalkPath(_spawner.servicePath);
-        yield return WalkTo(Seat.Position);
-        yield return TurnTowards(Seat.Rotation * Vector3.forward);
-        _spawner.ReleaseRoute(this);
+        if (pose) pose.MenuLookTarget = null;
+        yield return TurnTowards(serviceSeat.Rotation * Vector3.forward);
 
         _phase = VisitPhase.WaitingToOrder;
         float deadline = Time.time + patience;
@@ -239,8 +266,9 @@ public class Customer : MonoBehaviour
 
             float drinkSeconds = _isPlanned ? _plannedDrinkSeconds :
                 Random.Range(_spawner.minDrinkTime, Mathf.Max(_spawner.minDrinkTime, _spawner.maxDrinkTime));
-            float leaveAt = Time.time + drinkSeconds;
-            float waitUntil = leaveAt + _spawner.CompanyWaitSeconds;
+            float drinkUntil = Time.time + drinkSeconds;
+            float leaveAt = drinkUntil;
+            float waitUntil = drinkUntil + _spawner.CompanyWaitSeconds;
             while (true)
             {
                 float now = Time.time;
@@ -258,7 +286,7 @@ public class Customer : MonoBehaviour
                 }
                 if (pose)
                 {
-                    pose.IsSeated = LoungeSpot != null;
+                    pose.IsDrinking = now < drinkUntil;
                     pose.LookTarget = partner ? partner.SocialFocus : (Vector3?)null;
                     pose.DrinkingPartner = partner ? partner.pose : null;
                     float? readySince = pose.ConversationReadySince;
@@ -270,85 +298,83 @@ public class Customer : MonoBehaviour
                 yield return null;
             }
 
-            _leaving = true;
-            _phase = VisitPhase.Travelling;
             if (pose)
             {
                 pose.IsDrinking = false;
                 pose.DrinkingPartner = null;
                 pose.IsTalking = false;
+                pose.LookTarget = null;
                 yield return new WaitWhile(() => pose && pose.IsFinishingGesture);
             }
-            LeaveGlass(serviceSeat);
-            if (pose)
-            {
-                pose.IsSeated = false;
-                pose.LookTarget = null;
-                yield return new WaitWhile(() => pose && pose.IsStandingUp);
-            }
-            ClearChairOccupancy();
         }
 
         _leaving = true;
-        _phase = VisitPhase.Travelling;
-        yield return ClaimRoute();
-        Transform[] exitPath = _spawner.exitPath;
-        int doorApproach = Mathf.Max(0, Array.IndexOf(exitPath, _spawner.exitDoorApproach));
-        var inside = new List<Vector3> { transform.position };
-        bool leavingChair = false;
-        if (_loungeSeat != null)
-        {
-            Vector3 approach = ChairApproach(_loungeSeat);
-            _spawner.ReleaseLoungeSpot(_loungeSeat.anchor);
-            _loungeSeat = null;
-            leavingChair = (approach - transform.position).sqrMagnitude > .0001f;
-            if (leavingChair) inside.Add(approach);
-            AddWaypoints(inside, _spawner.loungePath, true);
-        }
-        else
-        {
-            AddWaypoints(inside, _spawner.servicePath, true);
-        }
-
-        int tip = IsServed ? _spawner.RollDepartureTip() : 0;
-        if (tip > 0 && FindTipSeat(serviceSeat, inside, leavingChair, out List<Vector3> tipRoute) is BarSeat tipSeat)
-        {
-            yield return WalkRoute(tipRoute);
-            yield return TurnTowards(tipSeat.Rotation * Vector3.forward);
-            _spawner.TryPlacePayment(tipSeat, tip);
-            inside.Clear();
-            inside.Add(transform.position);
-            AddWaypoints(inside, _spawner.servicePath, true);
-            leavingChair = false;
-        }
-        ReleaseSeat();
-
-        for (int i = 0; i <= doorApproach; i++)
-            AddWaypoint(inside, exitPath[i]);
-
-        // Start the shortcut after stepping clear of the assigned chair.
-        yield return WalkRoute(FindShortestRoute(inside, out _, firstRequiredPoint: leavingChair) ?? inside);
-
-        yield return OpenDoor();
-        var throughDoor = new List<Vector3>();
-        for (int i = doorApproach + 1; i < exitPath.Length; i++)
-            AddWaypoint(throughDoor, exitPath[i]);
-        yield return WalkRoute(throughDoor);
-        CloseDoor();
-        if (_isPlanned) _spawner.MarkOutside(this);
-        yield return WalkPath(_spawner.NextDeparturePath());
-        _spawner.ReleaseRoute(this);
+        if (IsServed) LeaveGlass(serviceSeat);
+        yield return Depart();
         yield return new WaitWhile(InPlayerView);
         Destroy(gameObject);
     }
 
-    private BarSeat FindTipSeat(BarSeat preferred, List<Vector3> from, bool leavingChair, out List<Vector3> route)
+    private IEnumerator Depart()
     {
-        route = null;
+        int tip = IsServed ? _spawner.RollDepartureTip() : 0;
+        Transform[] exitPath = _spawner.exitPath;
+        int doorApproach = Mathf.Max(0, FindWaypoint(exitPath, _spawner.exitDoorApproach));
+        Vector3 insideDoor = exitPath[doorApproach].position;
+        Vector3 start = _loungeSeat != null ? ChairApproach(_loungeSeat) : transform.position;
+        List<Vector3> toDoor;
+        while (true)
+        {
+            yield return ClaimRoute();
+            toDoor = FindIndoorRoute(start, insideDoor, out _);
+            if (toDoor != null) break;
+            _spawner.ReleaseRoute(this);
+            yield return new WaitForSeconds(.25f);
+        }
+
+        BarSeat tipSeat = null;
+        List<Vector3> toTip = null;
+        if (tip > 0)
+            tipSeat = FindTipSeat(start, insideDoor, ref toDoor, out toTip);
+
+        _phase = VisitPhase.Travelling;
+        if (pose && pose.IsSeated)
+        {
+            pose.IsSeated = false;
+            yield return new WaitWhile(() => pose && pose.isActiveAndEnabled && pose.IsStandingUp);
+        }
+        if (_loungeSeat != null)
+        {
+            yield return WalkRoute(new[] { start });
+            ClearChairOccupancy();
+            _spawner.ReleaseLoungeSpot(_loungeSeat.anchor);
+            _loungeSeat = null;
+        }
+        if (tipSeat)
+        {
+            yield return WalkRoute(toTip);
+            yield return TurnTowards(tipSeat.Rotation * Vector3.forward);
+            _spawner.TryPlacePayment(tipSeat, tip);
+        }
+        ReleaseSeat();
+
+        yield return WalkRoute(toDoor);
+        yield return OpenDoor();
+        int outsideApproach = FindWaypoint(exitPath, _spawner.entryDoorApproach);
+        if (outsideApproach <= doorApproach) outsideApproach = exitPath.Length - 1;
+        yield return WalkPath(exitPath, doorApproach + 1, outsideApproach + 1);
+        CloseDoor();
+        yield return WalkPath(exitPath, outsideApproach + 1, exitPath.Length);
+        if (_isPlanned) _spawner.MarkOutside(this);
+        _spawner.ReleaseRoute(this);
+        yield return WalkPath(_streetPath, 0, _streetPath.Length);
+    }
+
+    private BarSeat FindTipSeat(Vector3 from, Vector3 insideDoor, ref List<Vector3> toDoor, out List<Vector3> toTip)
+    {
+        toTip = null;
         if (_spawner.seats == null) return null;
 
-        var points = new List<Vector3>(from);
-        AddWaypoints(points, _spawner.servicePath, false);
         BarSeat nearest = null;
         float shortest = float.PositiveInfinity;
         foreach (BarSeat seat in _spawner.seats)
@@ -356,15 +382,15 @@ public class Customer : MonoBehaviour
             if (!seat || !seat.isActiveAndEnabled || !seat.HasCashPoint || (!seat.IsFree && seat.Occupant != this))
                 continue;
 
-            points.Add(seat.Position);
-            List<Vector3> candidate = FindShortestRoute(points, out float distance, firstRequiredPoint: leavingChair);
-            points.RemoveAt(points.Count - 1);
-            if (candidate == null || (seat != preferred && distance >= shortest)) continue;
+            List<Vector3> candidate = FindIndoorRoute(from, seat.Position, out float distance);
+            if (candidate == null || distance >= shortest) continue;
+            List<Vector3> exit = FindIndoorRoute(seat.Position, insideDoor, out float exitDistance);
+            if (exit == null || distance + exitDistance >= shortest) continue;
 
-            route = candidate;
+            toTip = candidate;
+            toDoor = exit;
             nearest = seat;
-            shortest = distance;
-            if (seat == preferred) break;
+            shortest = distance + exitDistance;
         }
         return nearest;
     }
@@ -456,26 +482,15 @@ public class Customer : MonoBehaviour
         _passageDoor = null;
     }
 
-    private IEnumerator WalkPath(Transform[] path, bool reverse = false)
+    private IEnumerator WalkPath(Transform[] path, int start, int end)
     {
-        if (path == null || path.Length == 0) return null;
-        var points = new List<Vector3>(path.Length);
-        AddWaypoints(points, path, reverse);
-        return WalkRoute(points);
+        var points = new List<Vector3>(end - start);
+        for (int i = start; i < end; i++)
+            if (path[i]) points.Add(path[i].position);
+        yield return WalkRoute(points);
     }
 
-    private static void AddWaypoints(List<Vector3> points, Transform[] path, bool reverse)
-    {
-        if (path == null) return;
-        for (int i = 0; i < path.Length; i++)
-            AddWaypoint(points, path[reverse ? path.Length - 1 - i : i]);
-    }
-
-    private static void AddWaypoint(List<Vector3> points, Transform point)
-    {
-        if (point && (points.Count == 0 || (points[points.Count - 1] - point.position).sqrMagnitude > .0001f))
-            points.Add(point.position);
-    }
+    private static int FindWaypoint(Transform[] path, Transform point) => point ? Array.IndexOf(path, point) : -1;
 
     private Vector3 ChairApproach(CustomerSpawner.LoungeSeat spot)
     {
@@ -492,79 +507,85 @@ public class Customer : MonoBehaviour
 
     internal List<Vector3> FindLoungeRoute(CustomerSpawner.LoungeSeat spot, out float length)
     {
-        var points = new List<Vector3> { transform.position };
-        AddWaypoints(points, _spawner.servicePath, true);
-        var aisle = new List<Vector3>();
-        AddWaypoints(aisle, _spawner.loungePath, false);
-        for (int i = 0; i < aisle.Count; i++)
+        Vector3 chair = spot.anchor.position;
+        Vector3 approach = ChairApproach(spot);
+        List<Vector3> route = FindIndoorRoute(transform.position, approach, out length);
+        if (route == null || !CanWalkBetween(approach, chair, spot.chair.transform))
         {
-            if (i > 0)
-            {
-                Vector3 segment = aisle[i] - aisle[i - 1];
-                float progress = Vector3.Dot(transform.position - aisle[i - 1], segment) / segment.sqrMagnitude;
-                if (progress > 0f && progress < 1f)
-                    points.Add(aisle[i - 1] + segment * progress);
-            }
-            points.Add(aisle[i]);
+            length = float.PositiveInfinity;
+            return null;
         }
 
-        Vector3 chairPosition = spot.anchor.position;
-        if (spot.approach)
-        {
-            Vector3 approach = spot.approach.position;
-            if (!CanWalkBetween(approach, chairPosition, spot.chair.transform, true))
-            {
-                length = float.PositiveInfinity;
-                return null;
-            }
-
-            points.Add(approach);
-            List<Vector3> route = FindShortestRoute(points, out length);
-            if (route != null)
-            {
-                route.Add(chairPosition);
-                length += Vector3.Distance(approach, chairPosition);
-            }
-            return route;
-        }
-        bool hasApproach = aisle.Count > 0;
-        if (hasApproach) points.Add(ChairApproach(spot));
-        points.Add(chairPosition);
-        return FindShortestRoute(points, out length, spot.chair.transform, hasApproach);
+        route.Add(chair);
+        length += Vector3.Distance(approach, chair);
+        return route;
     }
 
-    private List<Vector3> FindShortestRoute(List<Vector3> points, out float length,
-        Transform destinationChair = null, bool hasChairApproach = false, bool firstRequiredPoint = false)
+    private List<Vector3> FindIndoorRoute(Vector3 start, Vector3 destination, out float length)
     {
-        int destination = points.Count - 1;
-        int start = firstRequiredPoint ? 1 : 0;
-        var distances = new float[points.Count];
-        var previous = new int[points.Count];
-        for (int to = start + 1; to <= destination; to++)
-        {
-            distances[to] = float.PositiveInfinity;
-            for (int from = start; from < to; from++)
-            {
-                float distance = distances[from] + Vector3.Distance(points[from], points[to]);
-                Transform chair = to == destination ? destinationChair : null;
-                bool seatingStep = chair && from == destination - 1 && hasChairApproach;
-                if (distance >= distances[to] || !CanWalkBetween(points[from], points[to], chair, seatingStep))
-                    continue;
+        Physics.SyncTransforms();
+        length = Vector3.Distance(start, destination);
+        if (CanWalkBetween(start, destination)) return new List<Vector3> { destination };
 
-                distances[to] = distance;
-                previous[to] = from;
+        // Any two clear points can connect, regardless of which way the guest is travelling.
+        var points = new List<Vector3> { start, destination };
+        void Add(Vector3 point)
+        {
+            if (!points.Contains(point)) points.Add(point);
+        }
+        void AddPath(Transform[] path, int first)
+        {
+            if (path == null) return;
+            for (int i = first; i < path.Length; i++)
+                if (path[i]) Add(path[i].position);
+        }
+        int indoorEntry = FindWaypoint(_spawner.entryPath, _spawner.exitDoorApproach);
+        if (indoorEntry >= 0) AddPath(_spawner.entryPath, indoorEntry);
+        AddPath(_spawner.servicePath, 0);
+        AddPath(_spawner.loungePath, 0);
+        if (_spawner.loungeSpots != null)
+            foreach (CustomerSpawner.LoungeSeat spot in _spawner.loungeSpots)
+                if (spot != null && spot.approach && spot.approach.gameObject.activeInHierarchy)
+                    Add(spot.approach.position);
+
+        int count = points.Count;
+        var distances = new float[count];
+        var previous = new int[count];
+        var visited = new bool[count];
+        Array.Fill(distances, float.PositiveInfinity);
+        distances[0] = 0f;
+        for (int step = 0; step < count; step++)
+        {
+            int current = -1;
+            float best = float.PositiveInfinity;
+            for (int i = 0; i < count; i++)
+            {
+                if (visited[i] || distances[i] >= best) continue;
+                current = i;
+                best = distances[i];
+            }
+            if (current < 0 || current == 1) break;
+
+            visited[current] = true;
+            for (int next = 1; next < count; next++)
+            {
+                if (visited[next]) continue;
+                float distance = best + Vector3.Distance(points[current], points[next]);
+                if (distance >= distances[next] || !CanWalkBetween(points[current], points[next])) continue;
+                distances[next] = distance;
+                previous[next] = current;
             }
         }
 
-        length = distances[destination];
+        length = distances[1];
         if (float.IsPositiveInfinity(length)) return null;
         var route = new List<Vector3>();
-        for (int i = destination; i != 0; i = previous[i]) route.Add(points[i]);
+        for (int i = 1; i != 0; i = previous[i]) route.Add(points[i]);
         route.Reverse();
         return route;
     }
 
-    private bool CanWalkBetween(Vector3 from, Vector3 to, Transform destinationChair, bool seatingStep)
+    private bool CanWalkBetween(Vector3 from, Vector3 to, Transform destinationChair = null)
     {
         Vector3 offset = to - from;
         float distance = offset.magnitude;
@@ -572,7 +593,7 @@ public class Customer : MonoBehaviour
 
         Bounds body = GetComponent<Collider>().bounds;
         float radius = Mathf.Min(body.extents.x, body.extents.z);
-        if (seatingStep) radius = Mathf.Min(radius, .10f);
+        if (destinationChair) radius = Mathf.Min(radius, .10f);
         Vector3 bottom = from + Vector3.up * (radius + .10f);
         Vector3 top = from + Vector3.up * Mathf.Max(radius + .10f, body.size.y - radius);
         foreach (RaycastHit hit in Physics.CapsuleCastAll(bottom, top, radius, offset / distance, distance,
@@ -584,8 +605,6 @@ public class Customer : MonoBehaviour
         }
         return true;
     }
-
-    private IEnumerator WalkTo(Vector3 destination) => WalkRoute(new[] { destination });
 
     private IEnumerator WalkRoute(IReadOnlyList<Vector3> points)
     {
@@ -623,10 +642,14 @@ public class Customer : MonoBehaviour
                 float step = Mathf.Min(offset.magnitude, speed * alignment * dt);
                 Vector3 movement = offset.normalized * step;
                 transform.position += movement;
-                if (audio)
+                if (audio && (!pose || !pose.HasAnimatedWalk))
                     audio.Step(transform, transform.position, movement, false, 1f, .72f,
                         ref stepDistance, ref _stepAudio);
-                if (pose) pose.MoveSpeed = dt > 0f ? step / dt : 0f;
+                if (pose)
+                {
+                    movement.y = 0f;
+                    pose.MoveSpeed = dt > 0f ? movement.magnitude / dt : 0f;
+                }
                 yield return null;
             }
             transform.position = destination;

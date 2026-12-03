@@ -4,7 +4,6 @@ using UnityEngine;
 public sealed class ShiftOpeningKnock : ShiftStoryEvent
 {
     [SerializeField] private bool playKnock = true;
-    [SerializeField] private BarPhone phone;
     [SerializeField] private Transform player;
     [SerializeField] private AudioSource outsideKnock;
     [SerializeField] private AudioSource insideKnock;
@@ -13,7 +12,6 @@ public sealed class ShiftOpeningKnock : ShiftStoryEvent
 
     public override IEnumerator Play(ShiftStoryContext context)
     {
-        if (phone) phone.SignalPlayerAction("second-shift-light");
         if (!playKnock || !player || !outsideKnock || !insideKnock) yield break;
 
         outsideKnock.Play();

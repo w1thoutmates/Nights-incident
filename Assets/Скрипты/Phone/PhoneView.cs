@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -41,6 +43,9 @@ internal sealed class PhoneView
     private RectTransform _content;
     private RectTransform _rows;
     private ScrollRect _scroll;
+    private ScrollRect _replyScroll;
+    private readonly List<Button> _replyButtons = new();
+    private int _selectedReply;
     private Page _page;
     private PhoneContact _thread;
     private PhoneShop.Listing _confirm;
@@ -59,8 +64,8 @@ internal sealed class PhoneView
 
     internal PhoneContact ActiveChat => _open && _page == Page.Chats ? _thread : null;
 
-    internal PhoneView(BarPhone phone, Camera camera, GameObject handsetPrefab, TMP_FontAsset font, Vector3 offset,
-        Vector2 subtitlePosition, Sprite callSticker)
+    internal PhoneView(BarPhone phone, Camera camera, GameObject handsetPrefab, TMP_FontAsset font,
+        TMP_FontAsset hintFont, Vector3 offset, Vector2 subtitlePosition, Sprite callSticker)
     {
         _phone = phone;
         _font = font ? font : TMP_Settings.defaultFontAsset;
@@ -117,9 +122,9 @@ internal sealed class PhoneView
         _bannerSender.overflowMode = _bannerPreview.overflowMode = TextOverflowModes.Ellipsis;
         banner.gameObject.SetActive(false);
 
-        _bannerHint = HudLabel("Чтение сообщения", 126, 660, 43, 24);
-        _notice = HudLabel("Подсказка телефона", 183, 660, 43, 24);
-        _ringing = HudLabel("Входящий", 126, 650, 54, 25);
+        _bannerHint = HudLabel("Чтение сообщения", 126, 660, 43, 24, hintFont);
+        _notice = HudLabel("Подсказка телефона", 183, 660, 43, 24, hintFont);
+        _ringing = HudLabel("Входящий", 126, 650, 54, 25, hintFont);
         if (callSticker)
         {
             var topRight = Vector2.one;
@@ -160,6 +165,7 @@ internal sealed class PhoneView
         _confirm = null;
         _orders = false;
         _scroll = null;
+        _selectedReply = 0;
         UpdateNotificationHint();
     }
 
@@ -195,6 +201,41 @@ internal sealed class PhoneView
             string label = TypingLabels[(int)(_typingTime / 0.24f) % TypingLabels.Length];
             if (_typing.text != label) _typing.text = label;
         }
+        if (ActiveChat && _replyButtons.Count > 0)
+            ReadReplyNavigation(Input.GetKeyDown(KeyCode.W) || Input.GetKeyDown(KeyCode.UpArrow),
+                Input.GetKeyDown(KeyCode.S) || Input.GetKeyDown(KeyCode.DownArrow),
+                Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter));
+    }
+
+    private void ReadReplyNavigation(bool previous, bool next, bool submit)
+    {
+        if (previous) SelectReply((_selectedReply + _replyButtons.Count - 1) % _replyButtons.Count);
+        else if (next) SelectReply((_selectedReply + 1) % _replyButtons.Count);
+
+        if (submit) _replyButtons[_selectedReply].onClick.Invoke();
+    }
+
+    private void SelectReply(int index)
+    {
+        if (_selectedReply < _replyButtons.Count)
+            _replyButtons[_selectedReply].targetGraphic.color = Teal;
+
+        _selectedReply = index;
+        Button selected = _replyButtons[index];
+        selected.targetGraphic.color = Color.Lerp(Teal, Color.white, 0.4f);
+        RectTransform content = _replyScroll.content;
+        float viewportHeight = _replyScroll.viewport.rect.height;
+        float hiddenHeight = content.rect.height - viewportHeight;
+        if (hiddenHeight <= 0f) return;
+
+        RectTransform row = (RectTransform)selected.transform;
+        float top = -row.anchoredPosition.y - row.rect.height * (1f - row.pivot.y);
+        float bottom = top + row.rect.height;
+        float offset = (1f - _replyScroll.verticalNormalizedPosition) * hiddenHeight;
+        if (top < offset) offset = top;
+        else if (bottom > offset + viewportHeight) offset = Mathf.Min(top, bottom - viewportHeight);
+        _replyScroll.StopMovement();
+        _replyScroll.verticalNormalizedPosition = 1f - Mathf.Clamp01(offset / hiddenHeight);
     }
 
     private void DrawRingSignal(RectTransform parent, Vector2 position, float angle)
@@ -306,8 +347,14 @@ internal sealed class PhoneView
         bool hadScroll = _scroll && !resetScroll;
         float oldScroll = hadScroll ? _scroll.verticalNormalizedPosition : 1f;
         _scroll = null;
+        _replyScroll = null;
+        _replyButtons.Clear();
         _typing = null;
-        if (resetScroll) _typingTime = 0;
+        if (resetScroll)
+        {
+            _typingTime = 0;
+            _selectedReply = 0;
+        }
         if (_content)
         {
             _content.gameObject.SetActive(false);
@@ -456,7 +503,8 @@ internal sealed class PhoneView
         const float composerHeight = 48;
         const float composerGap = 8;
         const float bottom = 49;
-        float repliesHeight = active.ReplyGroups.Count > 0 ? 132 : 0;
+        int replyCount = active.ReplyGroups.Sum(group => group.Options.Count);
+        float repliesHeight = replyCount switch { 0 => 0f, <= 2 => 132f, _ => 172f };
         float composerBottom = bottom + repliesHeight;
         AppBody(_thread.DisplayName, CloseThread, readOnly ? bottom : composerBottom + composerHeight + composerGap);
         if (active.Messages.Count == 0) Section("Сообщений пока нет");
@@ -479,15 +527,17 @@ internal sealed class PhoneView
         if (repliesHeight <= 0) return;
         RectTransform replies = Area(_content, Margin, _screen.rect.height - composerBottom + composerGap,
             ContentWidth, repliesHeight - composerGap, "Варианты ответа");
-        ScrollRect replyScroll = CreateScroll(replies);
+        _replyScroll = CreateScroll(replies);
         PhoneContact contactInView = _thread;
-        foreach (PhoneReply[] group in active.ReplyGroups)
-            foreach (PhoneReply reply in group)
-                if (reply != null) ActionRow(reply.text, () =>
+        foreach (PhoneChats.ReplyGroup group in active.ReplyGroups)
+            foreach (PhoneReply reply in group.Options)
+                _replyButtons.Add(ActionRow(reply.text, () =>
                 {
                     _phone.Reply(contactInView, reply);
                     if (ActiveChat == contactInView && _scroll) _scroll.verticalNormalizedPosition = 0f;
-                }, Teal, replyScroll.content);
+                }, Teal, _replyScroll.content));
+        LayoutRebuilder.ForceRebuildLayoutImmediate(_replyScroll.content);
+        SelectReply(Mathf.Min(_selectedReply, _replyButtons.Count - 1));
     }
 
     private void DrawChatRow(PhoneContact contact)
@@ -669,13 +719,14 @@ internal sealed class PhoneView
         row.GetComponent<LayoutElement>().preferredHeight = label.GetPreferredValues(body, ContentWidth - 4, 0).y + 10;
     }
 
-    private void ActionRow(string caption, Action clicked, Color color, RectTransform rows = null)
+    private Button ActionRow(string caption, Action clicked, Color color, RectTransform rows = null)
     {
         RectTransform row = Row(caption, 48, rows);
         Click(row, clicked, color, _skin.Rounded);
         TextMeshProUGUI text = Text(Fill(row, "Подпись", 12, 4), caption, 20, Ink, TextAlignmentOptions.Center);
         row.GetComponent<LayoutElement>().preferredHeight =
             Mathf.Max(48, text.GetPreferredValues(caption, ContentWidth - 24, 0).y + 15);
+        return row.GetComponent<Button>();
     }
 
     private RectTransform Row(string name, float height, RectTransform rows = null)
@@ -715,11 +766,13 @@ internal sealed class PhoneView
         return image;
     }
 
-    private TextMeshProUGUI HudLabel(string name, float bottom, float width, float height, float fontSize)
+    private TextMeshProUGUI HudLabel(string name, float bottom, float width, float height, float fontSize,
+        TMP_FontAsset hintFont)
     {
         var anchor = new Vector2(0.5f, 0);
         var rect = Anchored(_hud.transform, name, anchor, anchor, new Vector2(0, bottom), new Vector2(width, height));
         var label = Text(Fill(rect, "Текст", 12, 3), null, fontSize, Ink, TextAlignmentOptions.Center, bold: true);
+        if (hintFont) label.font = hintFont;
         label.outlineWidth = 0.18f;
         label.outlineColor = new Color32(0, 0, 0, 255);
         rect.gameObject.SetActive(false);

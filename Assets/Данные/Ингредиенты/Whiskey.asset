@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: a4a7a1ca86d0d7c4c9538b4dbd53f831, type: 3}
   m_Name: Whiskey
   m_EditorClassIdentifier: 
-  displayName: Whiskey
+  displayName: "\u0412\u0438\u0441\u043A\u0438"
   liquidColor: {r: 0.45, g: 0.24, b: 0.08, a: 1}
   isAlcohol: 1
   pourViscosity: 0.16

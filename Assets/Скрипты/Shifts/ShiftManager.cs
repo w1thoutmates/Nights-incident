@@ -35,6 +35,12 @@ public sealed class ShiftManager : MonoBehaviour
     public bool CanCloseShift { get; private set; }
     public bool IsCampaignComplete { get; private set; }
 
+    internal event Action NextShiftStarting;
+
+    private bool _shiftClosing;
+    internal bool CanDrink => isActiveAndEnabled && DayNumber > 0 && !_shiftClosing &&
+        spawner && spawner.PlannedShiftDrained;
+
     private ObjectiveManager Objectives => GameManager.Instance ? GameManager.Instance.objectiveManager : null;
 
     private void Awake()
@@ -57,9 +63,11 @@ public sealed class ShiftManager : MonoBehaviour
             Day day = days[i];
             DayNumber = i + 1;
             spawner.PrepareShift(day.preset);
+            _shiftClosing = false;
 
             if (phone) yield return phone.BeginShift(DayNumber);
-            if (i == 1 && closingBreaker) yield return closingBreaker.WaitForPowerCheck();
+            if (closingBreaker && DayNumber == 2) yield return closingBreaker.WaitForPowerCheck();
+            else if (closingBreaker && DayNumber > 2) yield return closingBreaker.WaitForPowerRestore();
             yield return PlayEvents(day, StoryTrigger.BeforeService);
 
             var serviceEvents = day.events
@@ -77,7 +85,11 @@ public sealed class ShiftManager : MonoBehaviour
                 yield return new WaitUntil(() => spawner.PlannedServedCount >= next && !spawner.DialogueInProgress);
                 if (serviceEvents.TryGetValue(next, out StoryCue[] cues))
                     foreach (StoryCue cue in cues) yield return PlayEvent(cue);
-                if (phone) yield return phone.PlayMilestone(PhoneCallCue.Trigger.AfterGuestsServed, next);
+                if (phone)
+                {
+                    yield return phone.PlayMilestone(PhoneCallCue.Trigger.AfterGuestsServed, next);
+                    phone.SendMilestoneMessages(PhoneMessageCue.Trigger.AfterGuestsServed, next);
+                }
                 served = next;
             }
 
@@ -87,6 +99,7 @@ public sealed class ShiftManager : MonoBehaviour
             if (phone)
             {
                 yield return phone.PlayMilestone(PhoneCallCue.Trigger.AfterGuestsLeave);
+                phone.SendMilestoneMessages(PhoneMessageCue.Trigger.AfterGuestsLeave);
                 phone.FinishShift();
             }
             ShowCloseObjective();
@@ -94,7 +107,7 @@ public sealed class ShiftManager : MonoBehaviour
             yield return new WaitWhile(() => CanCloseShift);
             if (Objectives) Objectives.ResetAll();
             if (closingBreaker && i + 1 < days.Count)
-                yield return closingBreaker.StartNextShift(DayNumber + 1);
+                yield return closingBreaker.StartNextShift(DayNumber + 1, () => NextShiftStarting?.Invoke());
         }
 
         IsCampaignComplete = true;
@@ -113,6 +126,7 @@ public sealed class ShiftManager : MonoBehaviour
         if (!CanCloseShift || (closingBreaker && closingBreaker.WaitsForBusStop && !closingBreaker.CanLeaveAtBusStop))
             return false;
         CanCloseShift = false;
+        _shiftClosing = true;
         return true;
     }
 

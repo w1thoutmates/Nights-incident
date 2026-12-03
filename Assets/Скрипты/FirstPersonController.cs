@@ -78,6 +78,8 @@ using UnityEngine.InputSystem;
        public CinemachineCamera cinemachineCamera;
        [Tooltip("Ссылка на InteractionSystem для отключения зума при удержании предмета")]
        public InteractionSystem interaction;
+       [SerializeField, Min(0f), Tooltip("Уменьшение угла обзора во время сюжетного разговора с гостем.")]
+       private float dialogueZoomDegrees = 6f;
        private float _defaultLensFOV = 60.0f;
 
        // cinemachine
@@ -101,10 +103,20 @@ using UnityEngine.InputSystem;
        private GameObject _mainCamera;
 
        private Customer _dialogueFocus;
+       private bool _zoomDialogueFocus;
        private const float _threshold = 0.01f;
 
        internal bool PhoneControlsLocked { get; set; }
        internal bool ShiftControlsLocked { get; set; }
+
+       internal Vector2 ShiftViewAngles => new Vector2(transform.eulerAngles.y, _cinemachineTargetPitch);
+
+       internal void SetShiftViewAngles(Vector2 angles)
+       {
+           transform.rotation = Quaternion.Euler(0f, angles.x, 0f);
+           _cinemachineTargetPitch = Mathf.Clamp(angles.y, BottomClamp, TopClamp);
+           CinemachineCameraTarget.transform.localRotation = Quaternion.Euler(_cinemachineTargetPitch, 0f, 0f);
+       }
 
        internal void MoveToShiftEntry(Transform entry)
        {
@@ -119,9 +131,12 @@ using UnityEngine.InputSystem;
            if (cinemachineCamera) cinemachineCamera.PreviousStateIsValid = false;
        }
 
-       public void BeginDialogueFocus(Customer customer)
+       public void BeginDialogueFocus(Customer customer) => BeginDialogueFocus(customer, false);
+
+       internal void BeginDialogueFocus(Customer customer, bool zoom)
        {
            _dialogueFocus = customer;
+           _zoomDialogueFocus = zoom;
            if (_input != null) _input.jump = false;
            if (CrosshairController.Instance) CrosshairController.Instance.DisableAimMode();
        }
@@ -129,6 +144,7 @@ using UnityEngine.InputSystem;
        public void EndDialogueFocus()
        {
            _dialogueFocus = null;
+           _zoomDialogueFocus = false;
            if (_input != null) _input.jump = false;
        }
 
@@ -246,6 +262,11 @@ using UnityEngine.InputSystem;
            Vector3 horizontal = Vector3.ProjectOnPlane(offset, Vector3.up);
            if (horizontal.sqrMagnitude < 0.0001f) return;
            float blend = 1f - Mathf.Exp(-12f * Time.unscaledDeltaTime);
+           if (_zoomDialogueFocus && cinemachineCamera)
+           {
+               float dialogueFov = Mathf.Max(1f, _defaultLensFOV - dialogueZoomDegrees);
+               cinemachineCamera.Lens.FieldOfView = Mathf.Lerp(cinemachineCamera.Lens.FieldOfView, dialogueFov, blend);
+           }
            transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(horizontal), blend);
            float pitch = -Mathf.Atan2(offset.y, horizontal.magnitude) * Mathf.Rad2Deg;
            _cinemachineTargetPitch = Mathf.Lerp(_cinemachineTargetPitch, Mathf.Clamp(pitch, BottomClamp, TopClamp), blend);

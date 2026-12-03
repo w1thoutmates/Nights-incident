@@ -28,7 +28,8 @@ MonoBehaviour:
     probeVolumeBlendStatesCS: {fileID: 0}
   m_RendererFeatures:
   - {fileID: 7765214302406815102}
-  m_RendererFeatureMap: 7eadbd234495c36b
+  - {fileID: 3645977254205223933}
+  m_RendererFeatureMap: 7eadbd234495c36bfd730ed8fe1c9932
   m_UseNativeRenderPass: 1
   postProcessData: {fileID: 11400000, guid: 41439944d30ece34e96484bdb6645b55, type: 2}
   m_AssetVersion: 2
@@ -67,3 +68,23 @@ MonoBehaviour:
   outlineShader: {fileID: 4800000, guid: 2a99261f3a6948959ef4f9fa9ae0bf89, type: 3}
   outlineColor: {r: 1, g: 0.94, b: 0.76, a: 1}
   thickness: 2
+--- !u!114 &3645977254205223933
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: aba5794b76b84cdeacdb0f858dfc3849, type: 3}
+  m_Name: Intoxication
+  m_EditorClassIdentifier: Assembly-CSharp::IntoxicationFeature
+  m_Active: 1
+  injectionPoint: 600
+  fetchColorBuffer: 1
+  requirements: 0
+  passMaterial: {fileID: 2100000, guid: ad490609b9d947259221862218f2d032, type: 2}
+  passIndex: 0
+  bindDepthStencilAttachment: 0
+  m_Version: 1

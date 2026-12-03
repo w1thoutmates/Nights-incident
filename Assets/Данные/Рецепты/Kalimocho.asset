@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 612e7d4bfb14a614699834e4ae8f1b75, type: 3}
   m_Name: Kalimocho
   m_EditorClassIdentifier: 
-  drinkName: Kalimocho
+  drinkName: "\u041A\u0430\u043B\u0438\u043C\u043E\u0447\u043E"
   entries:
   - ingredient: {fileID: 11400000, guid: 03c5854209ac4f2db447c3f154a2b9b3, type: 2}
     ml: 100

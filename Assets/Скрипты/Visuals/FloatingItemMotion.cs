@@ -26,6 +26,8 @@ public sealed class FloatingItemMotion
     [SerializeField, Min(0.05f)] private float returnDuration = 0.22f;
     [SerializeField, Min(0f)] private float hoverAmplitude = 0.008f;
     [SerializeField, Range(1f, 8f)] private float shakeFrequency = 3.6f;
+    [SerializeField] private Vector3 drinkingCenter = new Vector3(0.06f, -0.085f, 0.29f);
+    [SerializeField, Range(0f, 90f)] private float drinkingTilt = 58f;
     [SerializeField] private LayerMask obstacleLayers = ~0;
     [SerializeField] private GlassWashMotion glassWash = new GlassWashMotion();
 
@@ -43,6 +45,8 @@ public sealed class FloatingItemMotion
     private float _pour;
     private float _shake;
     private float _shakePhase;
+    private float _tapBlend;
+    private Vector3 _tapRim;
 
     public void Begin(Transform item, Camera camera, Transform holder)
     {
@@ -55,11 +59,12 @@ public sealed class FloatingItemMotion
         _aimVelocity = Vector3.zero;
         _dockedReceiver = null;
         _dockSlot = -1;
-        _pickup = _pour = _shake = _shakePhase = 0f;
+        _pickup = _pour = _shake = _shakePhase = _tapBlend = 0f;
     }
 
     public float Apply(Transform item, Usable vessel, Container receiver, Camera camera,
-        bool pouring, bool shaking, float? washProgress, float dt, out bool poseVisible)
+        bool pouring, bool shaking, float? washProgress, float dt, out bool poseVisible,
+        Vector3? tapRim = null, float drinkWeight = 0f)
     {
         Transform eye = camera.transform;
         _pickup = Mathf.MoveTowards(_pickup, 1f, dt / pickupDuration);
@@ -116,6 +121,25 @@ public sealed class FloatingItemMotion
             Vector3 outletOffset = vessel.WorldPourPoint - item.position;
             Vector3 pourCenter = eye.TransformPoint(_aimedOutlet) - outletOffset + centerOffset;
             center = Vector3.Lerp(center, pourCenter, pourWeight * pickupWeight);
+        }
+
+        if (tapRim.HasValue) _tapRim = tapRim.Value;
+        _tapBlend = Mathf.MoveTowards(_tapBlend, tapRim.HasValue ? 1f : 0f, dt / returnDuration);
+        if (_tapBlend > 0f && vessel)
+        {
+            float tapWeight = Mathf.SmoothStep(0f, 1f, _tapBlend);
+            item.rotation = Quaternion.Slerp(item.rotation, upright, tapWeight);
+            centerOffset = item.TransformVector(_localBounds.center);
+            Vector3 rimOffset = vessel.PourOutletToWorld.MultiplyPoint3x4(Vector3.zero) - item.position;
+            center = Vector3.Lerp(center, _tapRim - rimOffset + centerOffset, tapWeight);
+        }
+
+        if (drinkWeight > 0f)
+        {
+            Quaternion drinkRotation = eye.rotation * Quaternion.Euler(-drinkingTilt, 0f, 0f);
+            item.rotation = Quaternion.Slerp(item.rotation, drinkRotation, drinkWeight);
+            centerOffset = item.TransformVector(_localBounds.center);
+            center = Vector3.Lerp(center, eye.TransformPoint(drinkingCenter), drinkWeight);
         }
 
         poseVisible = _clearance.TryResolve(camera, center, item.rotation, obstacleLayers, out Vector3 safeCenter);

@@ -12,7 +12,7 @@ public class RecipeEntry
 [CreateAssetMenu(menuName = "Bar/Recipe")]
 public class RecipeData : ScriptableObject
 {
-    public string drinkName = "Cocktail";
+    public string drinkName = "Коктейль";
     public List<RecipeEntry> entries = new List<RecipeEntry>();
     public bool requiresShake = true;
     public int price = 10;
@@ -20,7 +20,7 @@ public class RecipeData : ScriptableObject
     [Tooltip("Допустимая погрешность по каждому ингредиенту, мл")]
     public float toleranceMl = 5f;
 
-    [Tooltip("Optional dialogue lines for the guest placing this order.")]
+    [Tooltip("Реплики гостя при заказе.")]
     public DialogueData[] orderDialogue;
 
     [Tooltip("Диалог гостя после оплаты. Пустой список использует стандартную реплику с суммой.")]
@@ -29,13 +29,13 @@ public class RecipeData : ScriptableObject
     public DialogueData[] GetOrderDialogue()
     {
         if (orderDialogue != null && orderDialogue.Length > 0) return orderDialogue;
-        return new[] { new DialogueData { Speaker = Speaker.Unknown, Text = $"{drinkName}, please." } };
+        return new[] { new DialogueData { Speaker = Speaker.Unknown, Text = $"Можно «{drinkName}», пожалуйста?" } };
     }
 
     public DialogueData[] GetPaymentDialogue(int paid)
     {
         if (paymentDialogue != null && paymentDialogue.Length > 0) return paymentDialogue;
-        string line = paid > 0 ? $"Thanks. I paid ${paid}." : "Thanks. I haven't paid anything.";
+        string line = paid > 0 ? $"Спасибо. Вот ${paid}." : "Спасибо.";
         return new[] { new DialogueData { Speaker = Speaker.Unknown, Text = line } };
     }
 
@@ -52,6 +52,16 @@ public class RecipeData : ScriptableObject
         foreach (RecipeEntry entry in entries)
             if (entry?.ingredient == ingredient) total += entry.ml;
         return total;
+    }
+
+    internal int ComparePortion(IngredientData ingredient, float amount)
+    {
+        if (amount <= 0f) return -1;
+
+        float difference = amount - RequiredAmount(ingredient);
+        float deviation = Mathf.Abs(difference);
+        if (deviation <= toleranceMl || Mathf.Approximately(deviation, toleranceMl)) return 0;
+        return difference > 0f ? 1 : -1;
     }
 
     public float TotalMl()
@@ -74,10 +84,10 @@ public class RecipeData : ScriptableObject
               .Append(e.ingredient.displayName)
               .Append(' ')
               .Append(Mathf.RoundToInt(e.ml))
-              .Append(" ml");
+              .Append(" мл");
         }
 
-        if (requiresShake) sb.Append("\nshake");
+        if (requiresShake) sb.Append("\nВстряхнуть в шейкере и перелить в стакан");
         sb.Append('\n').Append(price).Append(" $");
 
         return sb.ToString();

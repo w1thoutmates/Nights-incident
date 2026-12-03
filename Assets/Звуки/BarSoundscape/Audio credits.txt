@@ -39,6 +39,8 @@ Bottle lift, Bottle set 1/2 — sidequesting, handling wine bottles.wav
 https://freesound.org/people/sidequesting/sounds/580226/
 Empty into sink — giddster, Water, pouring into sink drain
 https://freesound.org/people/giddster/sounds/387954/
+Glass wash loop — peridactyloptrix, Tap running
+https://freesound.org/people/peridactyloptrix/sounds/202529/
 
 Tile step 1–5 — sturmankin, ceramic_10a_startassneakers_walk.wav
 https://freesound.org/people/sturmankin/sounds/272157/
@@ -56,3 +58,10 @@ Breaker powered loop — logant547, Transformer buzz
 https://freesound.org/people/logant547/sounds/677736/
 Breaker off — MamickaBeeGames, Electric Panel Power Switch Off SFX
 https://freesound.org/people/MamickaBeeGames/sounds/800354/
+
+Player swallow — Breviceps, Drink / Drinking liquid (CC0)
+https://freesound.org/people/Breviceps/sounds/445970/
+Player burp 1 — Belizarius, A light burp from an adult human male (CC0)
+https://freesound.org/people/Belizarius/sounds/869300/
+Player burp 2 — Belizarius, a burp from a man (CC0)
+https://freesound.org/people/Belizarius/sounds/869302/

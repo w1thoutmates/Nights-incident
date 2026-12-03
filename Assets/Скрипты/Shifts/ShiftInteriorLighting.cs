@@ -9,14 +9,16 @@ internal sealed class ShiftInteriorLighting
 
     private readonly Light[] _switchedLights;
     private readonly Transform[] _interiors;
+    private readonly Transform _sparksLightRoot;
     private readonly Dictionary<Light, bool> _lights = new Dictionary<Light, bool>();
     private readonly List<SurfaceLighting> _surfaces = new List<SurfaceLighting>();
     private readonly List<EmissionOverride> _emissions = new List<EmissionOverride>();
 
-    internal ShiftInteriorLighting(Light[] switchedLights, Transform[] interiors)
+    internal ShiftInteriorLighting(Light[] switchedLights, Transform[] interiors, Transform sparksLightRoot)
     {
         _switchedLights = switchedLights ?? Array.Empty<Light>();
         _interiors = interiors ?? Array.Empty<Transform>();
+        _sparksLightRoot = sparksLightRoot;
     }
 
     internal void SetPower(bool on)
@@ -46,7 +48,8 @@ internal sealed class ShiftInteriorLighting
 
     private void SwitchOff(Light light)
     {
-        if (light && _lights.TryAdd(light, light.enabled))
+        if (!light || (_sparksLightRoot && light.transform.IsChildOf(_sparksLightRoot))) return;
+        if (_lights.TryAdd(light, light.enabled))
             light.enabled = false;
     }
 

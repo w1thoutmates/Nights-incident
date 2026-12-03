@@ -12,6 +12,6 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: a4a7a1ca86d0d7c4c9538b4dbd53f831, type: 3}
   m_Name: Ice
   m_EditorClassIdentifier: 
-  displayName: Ice
+  displayName: "\u041B\u0451\u0434"
   liquidColor: {r: 0.8, g: 0.9, b: 1, a: 1}
   isAlcohol: 0

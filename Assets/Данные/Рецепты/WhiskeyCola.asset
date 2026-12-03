@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 612e7d4bfb14a614699834e4ae8f1b75, type: 3}
   m_Name: WhiskeyCola
   m_EditorClassIdentifier: 
-  drinkName: Whiskey Cola
+  drinkName: "\u0412\u0438\u0441\u043A\u0438 \u0441 \u043A\u043E\u043B\u043E\u0439"
   entries:
   - ingredient: {fileID: 11400000, guid: 4827675bf74a41e79c68c615aa4792c6, type: 2}
     ml: 50

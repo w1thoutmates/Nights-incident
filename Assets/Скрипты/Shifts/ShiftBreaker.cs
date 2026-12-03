@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using TMPro;
 using UnityEngine;
@@ -12,8 +13,11 @@ public sealed class ShiftBreaker : MonoBehaviour
     [SerializeField] private CarsManager traffic;
     [SerializeField, Min(0)] private int departureWaypoint = 1;
     [SerializeField] private ShiftFlashlight flashlight;
-    [SerializeField] private Transform handle;
-    [SerializeField] private Vector3 offHandleEuler;
+    [SerializeField] private GameObject leverModel;
+    [SerializeField] private AnimationClip leverSwitchOff;
+    [SerializeField] private GameObject switchSparksHolder;
+    [SerializeField] private GameObject switchSparksLight;
+    [SerializeField, Min(0f)] private float sparksFlashSeconds = 0.1f;
     [SerializeField] private Light[] switchedLights;
     [SerializeField] private Transform[] poweredInteriors;
     [SerializeField] private AudioSource click;
@@ -27,29 +31,38 @@ public sealed class ShiftBreaker : MonoBehaviour
     [SerializeField, Min(0f)] private float fadeSeconds = .45f;
     [SerializeField, Min(0f)] private float titleSeconds = .85f;
 
-    private Quaternion _onHandleRotation;
     private bool _powered = true;
+    private bool _waitingForPower;
+    private bool _switching;
+    private float _switchElapsed;
+    private Coroutine _sparksFlash;
     private ShiftInteriorLighting _interiorLighting;
 
     internal bool HasBusStopSequence => flashlight && busStopArea && nextShiftEntry;
     internal bool WaitsForBusStop => HasBusStopSequence && shifts && shifts.DayNumber == 1;
-    internal bool CanCollectFlashlight => WaitsForBusStop && shifts.CanCloseShift && !flashlight.IsCollected;
-    internal bool CanUse => _powered && shifts && shifts.CanCloseShift && !CanCollectFlashlight;
-    internal string Status => CanCollectFlashlight ? "Сначала возьмите фонарик с полки" :
+    private bool NeedsFlashlight => WaitsForBusStop && !flashlight.IsCollected;
+    internal bool IsFirstShiftClosingInDark => WaitsForBusStop && shifts.CanCloseShift && !_powered && flashlight.IsCollected;
+    internal bool CanUse => !_switching && (_powered
+        ? shifts && shifts.CanCloseShift && !NeedsFlashlight
+        : _waitingForPower);
+    internal string UseAction => _powered ? "Выключить рубильник" : "Включить рубильник";
+    internal string Status => NeedsFlashlight && shifts.CanCloseShift ? "Сначала возьмите фонарик с полки" :
         _powered ? "Рубильник включён" : "Рубильник выключен";
-    internal bool CanLeaveAtBusStop => WaitsForBusStop && !_powered && flashlight.IsCollected && player &&
+    internal bool CanLeaveAtBusStop => IsFirstShiftClosingInDark && player &&
         new Bounds(busStopArea.center, busStopArea.size).Contains(
             busStopArea.transform.InverseTransformPoint(player.transform.position));
 
     private void Awake()
     {
-        if (handle) _onHandleRotation = handle.localRotation;
-        _interiorLighting = new ShiftInteriorLighting(switchedLights, poweredInteriors);
+        if (leverModel && leverSwitchOff) leverSwitchOff.SampleAnimation(leverModel, 0f);
+        _interiorLighting = new ShiftInteriorLighting(
+            switchedLights, poweredInteriors, switchSparksLight ? switchSparksLight.transform : null);
     }
 
     private void Update()
     {
-        if (WaitsForBusStop && shifts.CanCloseShift && CanLeaveAtBusStop)
+        if (_switching) AdvanceSwitch();
+        if (CanLeaveAtBusStop)
             shifts.TryCloseShift();
     }
 
@@ -74,15 +87,44 @@ public sealed class ShiftBreaker : MonoBehaviour
     private void OnDisable()
     {
         if (poweredHum) poweredHum.Stop();
+        StopSparksFlash();
     }
 
     internal void TryUse()
     {
         if (!CanUse) return;
-        SetPower(false);
+        _switchElapsed = 0f;
+        _switching = true;
+    }
+
+    private void AdvanceSwitch()
+    {
+        if (leverModel && leverSwitchOff)
+        {
+            float duration = leverSwitchOff.length;
+            _switchElapsed += Time.unscaledDeltaTime;
+            if (_switchElapsed < duration)
+            {
+                leverSwitchOff.SampleAnimation(leverModel, _powered ? _switchElapsed : duration - _switchElapsed);
+                return;
+            }
+        }
+
+        _switching = false;
+        SetPower(!_powered);
         if (click) click.Play();
-        if (WaitsForBusStop) ShowClosingObjective();
-        else shifts.TryCloseShift();
+        PlaySwitchSparks();
+
+        if (!_powered)
+        {
+            if (WaitsForBusStop) ShowClosingObjective();
+            else shifts.TryCloseShift();
+        }
+    }
+
+    internal void OnFlashlightCollected()
+    {
+        if (WaitsForBusStop && shifts.CanCloseShift) ShowClosingObjective();
     }
 
     internal void ShowClosingObjective()
@@ -93,7 +135,7 @@ public sealed class ShiftBreaker : MonoBehaviour
         bool leave = WaitsForBusStop && !_powered && flashlight.IsCollected;
         string title = WaitsForBusStop ? "Отключить свет в баре" : "Закрыть смену";
         objectives.SetBigRedText(leave ? "Дойти до автобусной остановки" : title);
-        bool needsFlashlight = WaitsForBusStop && !flashlight.IsCollected;
+        bool needsFlashlight = NeedsFlashlight;
         if (needsFlashlight)
             objectives.SetSmallYellowText(0, "Взять фонарик с полки в щитовой");
         if (_powered)
@@ -104,21 +146,32 @@ public sealed class ShiftBreaker : MonoBehaviour
     {
         if (!HasBusStopSequence || !player || !basementRoom) yield break;
         var objectives = GameManager.Instance ? GameManager.Instance.objectiveManager : null;
-        if (objectives) objectives.SetBigRedText("Проверить рубильник в щитовой");
+        if (objectives) objectives.SetBigRedText("Проверить щитовую");
         yield return new WaitUntil(() => !player || !basementRoom || powerCheckArea.Contains(
             basementRoom.InverseTransformPoint(player.transform.position)));
         if (objectives) objectives.ResetAll();
     }
 
-    internal IEnumerator StartNextShift(int nextDay)
+    internal IEnumerator WaitForPowerRestore()
+    {
+        if (_powered) yield break;
+        _waitingForPower = true;
+        var objectives = GameManager.Instance ? GameManager.Instance.objectiveManager : null;
+        if (objectives) objectives.SetBigRedText("Включить рубильник в щитовой");
+        yield return new WaitUntil(() => _powered);
+        _waitingForPower = false;
+        if (objectives) objectives.ResetAll();
+    }
+
+    internal IEnumerator StartNextShift(int nextDay, Action onFadeOut)
     {
         if (player) player.ShiftControlsLocked = true;
         try
         {
             if (blackout) yield return FadeTo(1f);
-            if (flashlight) flashlight.ReturnToShelf();
+            onFadeOut?.Invoke();
             if (player && nextShiftEntry) player.MoveToShiftEntry(nextShiftEntry);
-            SetPower(true);
+            if (nextDay == 2) SetPower(true);
             Car departingBus = WaitsForBusStop && traffic ? traffic.PrepareBusDeparture(departureWaypoint) : null;
             if (shiftTitle) shiftTitle.text = $"Смена {nextDay}";
             yield return new WaitForSecondsRealtime(titleSeconds);
@@ -137,9 +190,11 @@ public sealed class ShiftBreaker : MonoBehaviour
     private void SetPower(bool on)
     {
         _powered = on;
+        if (leverModel && leverSwitchOff)
+            leverSwitchOff.SampleAnimation(leverModel, on ? 0f : leverSwitchOff.length);
         if (!on && poweredHum) poweredHum.Stop();
-        if (handle) handle.localRotation = on ? _onHandleRotation : Quaternion.Euler(offHandleEuler);
         _interiorLighting.SetPower(on);
+        if (on && flashlight) flashlight.ReturnToShelf();
     }
 
     private IEnumerator FadeTo(float target)
@@ -151,5 +206,64 @@ public sealed class ShiftBreaker : MonoBehaviour
             yield return null;
         }
         blackout.alpha = target;
+    }
+
+    private void PlaySwitchSparks()
+    {
+        StopSparksFlash();
+        if (!switchSparksHolder) return;
+
+        var sparks = switchSparksHolder.GetComponentsInChildren<ParticleSystem>();
+        foreach (var system in sparks)
+        {
+            system.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+            system.Play(false);
+        }
+
+        if (switchSparksLight && sparks.Length > 0 && sparksFlashSeconds > 0f)
+            _sparksFlash = StartCoroutine(FlashOnFirstSparks(sparks));
+    }
+
+    private IEnumerator FlashOnFirstSparks(ParticleSystem[] sparks)
+    {
+        while (true)
+        {
+            yield return null;
+
+            bool waitingForSparks = false;
+            foreach (var system in sparks)
+            {
+                if (!system || !system.gameObject.activeInHierarchy) continue;
+                if (system.particleCount > 0)
+                {
+                    if (switchSparksLight)
+                    {
+                        switchSparksLight.SetActive(true);
+                        yield return new WaitForSecondsRealtime(sparksFlashSeconds);
+                        if (switchSparksLight) switchSparksLight.SetActive(false);
+                    }
+
+                    _sparksFlash = null;
+                    yield break;
+                }
+
+                waitingForSparks |= system.isPlaying;
+            }
+
+            if (!waitingForSparks) break;
+        }
+
+        _sparksFlash = null;
+    }
+
+    private void StopSparksFlash()
+    {
+        if (_sparksFlash != null)
+        {
+            StopCoroutine(_sparksFlash);
+            _sparksFlash = null;
+        }
+
+        if (switchSparksLight) switchSparksLight.SetActive(false);
     }
 }

@@ -153,6 +153,9 @@ MonoBehaviour:
   - {fileID: 8468278687541849258}
   - {fileID: 188477173428084080}
   - {fileID: 4527350378826063630}
+  continuePrompt: {fileID: 5130245029418175679}
+  secondsPerCharacter: 0.025
+  pauseBetweenLines: 0.75
 --- !u!4 &1645793926
 Transform:
   m_ObjectHideFlags: 0
@@ -799,7 +802,7 @@ MonoBehaviour:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 5827741716350082585}
-  m_Enabled: 1
+  m_Enabled: 0
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: f4688fdb7df04437aeb418b961361dc5, type: 3}
   m_Name: 

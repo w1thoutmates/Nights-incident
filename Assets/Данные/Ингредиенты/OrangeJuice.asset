@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: a4a7a1ca86d0d7c4c9538b4dbd53f831, type: 3}
   m_Name: OrangeJuice
   m_EditorClassIdentifier: 
-  displayName: Orange juice
+  displayName: "\u0410\u043F\u0435\u043B\u044C\u0441\u0438\u043D\u043E\u0432\u044B\u0439 \u0441\u043E\u043A"
   liquidColor: {r: 0.95, g: 0.52, b: 0.08, a: 1}
   isAlcohol: 0
   pourViscosity: 0.55

@@ -15,12 +15,16 @@ public class Container : Usable
     public Renderer liquidRenderer;
     public string liquidChildName = "Liquid";
 
+    [SerializeField] private Material dirtyGlassMaterial;
+
     [Header("Приём струи")]
     [Tooltip("Локальный внутренний радиус отверстия, через которое проходит струя.")]
     [Min(0f)] public float pourOpeningRadius = 0.04f;
 
     [Tooltip("Локальная глубина от кромки до внутреннего дна. Ноль — контакт на уровне отверстия.")]
     [Min(0f)] public float pourInteriorDepth = 0.118f;
+
+    internal event System.Action ContentsChanged;
 
     public bool IsDirty { get; private set; }
     public bool IsShaken { get; private set; }
@@ -36,6 +40,9 @@ public class Container : Usable
     float shakeTimer;
 
     private MaterialPropertyBlock _liquidProperties;
+    private Material _defaultLiquidMaterial;
+    private Renderer _glassRenderer;
+    private Material _defaultGlassMaterial;
 
     float baseScaleY = 1f;
     float meshMinY = -0.5f;
@@ -45,6 +52,8 @@ public class Container : Usable
     void Awake()
     {
         FindLiquid();
+        if (liquidRenderer) _defaultLiquidMaterial = liquidRenderer.sharedMaterial;
+        if (!isShaker && TryGetComponent(out _glassRenderer)) _defaultGlassMaterial = _glassRenderer.sharedMaterial;
         CacheGeometry();
         UpdateVisual();
         CachePourSpoutFromRenderers(0.85f, liquidTransform);
@@ -96,6 +105,19 @@ public class Container : Usable
     public override bool HasLiquidForPour()
     {
         return Total > 0.5f;
+    }
+
+    internal float AlcoholicPortions
+    {
+        get
+        {
+            if (isShaker || IsDirty || capacity <= 0f) return 0f;
+            foreach (var entry in contents)
+                if (entry.Key && entry.Key.isAlcohol && entry.Value > 0f)
+                    return Mathf.Clamp01(Total / capacity);
+
+            return 0f;
+        }
     }
 
     public float GetAmount(IngredientData ingredient)
@@ -161,6 +183,7 @@ public class Container : Usable
         IsShaken = false;
         shakeTimer = 0f;
         UpdateVisual();
+        ContentsChanged?.Invoke();
         return true;
     }
 
@@ -193,8 +216,13 @@ public class Container : Usable
         target.shakeTimer = 0f;
 
         if (Total <= 0.5f) Clear();
-        UpdateVisual();
+        else
+        {
+            UpdateVisual();
+            ContentsChanged?.Invoke();
+        }
         target.UpdateVisual();
+        target.ContentsChanged?.Invoke();
     }
 
     public string GetMeasureText()
@@ -204,7 +232,7 @@ public class Container : Usable
         {
             if (entry.Value <= 0.5f) continue;
             if (text.Length > 0) text.Append("  |  ");
-            text.Append(entry.Key.displayName).Append(' ').Append(Mathf.RoundToInt(entry.Value)).Append(" ml");
+            text.Append(entry.Key.displayName).Append(' ').Append(Mathf.RoundToInt(entry.Value)).Append(" мл");
         }
         return text.ToString();
     }
@@ -219,6 +247,7 @@ public class Container : Usable
     {
         if (!IsDirty) return false;
         IsDirty = false;
+        UpdateVisual();
         return true;
     }
 
@@ -228,6 +257,7 @@ public class Container : Usable
         IsShaken = false;
         shakeTimer = 0f;
         UpdateVisual();
+        ContentsChanged?.Invoke();
     }
 
     public string GetRecipeMismatch(RecipeData recipe)
@@ -240,16 +270,23 @@ public class Container : Usable
             string ingredientName = entry.ingredient.displayName;
             if (amount <= 0f) return $"Добавь {ingredientName}";
 
-            float difference = Mathf.Abs(amount - recipe.RequiredAmount(entry.ingredient));
-            if (difference > recipe.toleranceMl && !Mathf.Approximately(difference, recipe.toleranceMl))
-                return $"Проверь объём: {ingredientName}";
+            int portion = recipe.ComparePortion(entry.ingredient, amount);
+            if (portion < 0) return $"Долей: {ingredientName}";
+            if (portion > 0) return $"Перелив: {ingredientName}";
         }
 
-        foreach (var portion in contents)
-            if (portion.Value > 0f && !recipe.Contains(portion.Key))
-                return $"Лишний ингредиент: {portion.Key.displayName}";
+        IngredientData extra = GetExtraIngredient(recipe);
+        if (extra) return $"Лишний ингредиент: {extra.displayName}";
 
         if (recipe.requiresShake && !IsShaken) return "Встряхни коктейль в шейкере";
+        return null;
+    }
+
+    internal IngredientData GetExtraIngredient(RecipeData recipe)
+    {
+        foreach (var portion in contents)
+            if (portion.Value > 0f && !recipe.Contains(portion.Key))
+                return portion.Key;
         return null;
     }
 
@@ -283,19 +320,37 @@ public class Container : Usable
         if (!isShaker || IsShaken || Total <= 0.5f) return;
 
         shakeTimer += dt;
-        if (shakeTimer >= shakeTimeRequired) IsShaken = true;
+        if (shakeTimer < shakeTimeRequired) return;
+        IsShaken = true;
+        ContentsChanged?.Invoke();
     }
 
     void UpdateVisual()
     {
-        if (liquidTransform == null) return;
-
         float total = Total;
         bool has = total > 0.5f;
+        IngredientData pureIngredient = null;
+        if (has && !isShaker && contents.Count == 1)
+            foreach (IngredientData ingredient in contents.Keys) pureIngredient = ingredient;
+
+        if (_glassRenderer)
+        {
+            Material glass = pureIngredient && pureIngredient.pureLiquidGlassMaterial
+                ? pureIngredient.pureLiquidGlassMaterial : _defaultGlassMaterial;
+            if (IsDirty && dirtyGlassMaterial) glass = dirtyGlassMaterial;
+            if (_glassRenderer.sharedMaterial != glass) _glassRenderer.sharedMaterial = glass;
+        }
+        if (liquidTransform == null) return;
+
         liquidTransform.gameObject.SetActive(has);
         if (!has) return;
 
         float ratio = Mathf.Clamp01(total / capacity);
+        if (pureIngredient && pureIngredient.pureLiquidHeightScale > 1f && hasGeometry && pourInteriorDepth > 0f)
+        {
+            float fullHeight = Mathf.Abs(baseScaleY) * liquidRenderer.localBounds.size.y;
+            ratio = Mathf.Min(ratio * pureIngredient.pureLiquidHeightScale, pourInteriorDepth / fullHeight);
+        }
 
         Vector3 s = liquidTransform.localScale;
         s.y = baseScaleY * ratio;
@@ -314,6 +369,10 @@ public class Container : Usable
 
         if (liquidRenderer != null)
         {
+            Material material = pureIngredient && pureIngredient.pureLiquidMaterial
+                ? pureIngredient.pureLiquidMaterial : _defaultLiquidMaterial;
+            if (liquidRenderer.sharedMaterial != material) liquidRenderer.sharedMaterial = material;
+
             Color c = GetLiquidColor();
             c.a = 1f;
             _liquidProperties ??= new MaterialPropertyBlock();

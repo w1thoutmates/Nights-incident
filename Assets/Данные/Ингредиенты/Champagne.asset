@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: a4a7a1ca86d0d7c4c9538b4dbd53f831, type: 3}
   m_Name: Champagne
   m_EditorClassIdentifier: 
-  displayName: Champagne
+  displayName: "\u0428\u0430\u043C\u043F\u0430\u043D\u0441\u043A\u043E\u0435"
   liquidColor: {r: 0.93, g: 0.88, b: 0.62, a: 1}
   isAlcohol: 1
   pourViscosity: 0.13

@@ -34,7 +34,7 @@ internal sealed class DialogueChoiceView
         if (!canvas || !canvas.isActiveAndEnabled || !area.gameObject.activeInHierarchy || choices.Count == 0) return false;
         if (!canvas.TryGetComponent<GraphicRaycaster>(out _)) canvas.gameObject.AddComponent<GraphicRaycaster>();
         if (!EventSystem.current)
-            Debug.LogWarning("Диалог: для выбора мышью нужен EventSystem. Стрелки и Enter доступны.", canvas);
+            Debug.LogWarning("Диалог: для выбора мышью нужен EventSystem. Доступны W/S, стрелки, E и Enter.", canvas);
 
         Hide();
         RectTransform panel = Stretch("Dialogue Choices", area);
@@ -122,12 +122,12 @@ internal sealed class DialogueChoiceView
 
     public void ReadKeyboard()
     {
-        if (Input.GetKeyDown(KeyCode.UpArrow))
+        if (Input.GetKeyDown(KeyCode.UpArrow) || Input.GetKeyDown(KeyCode.W))
             SelectRow((_selected + _rows.Count - 1) % _rows.Count);
-        else if (Input.GetKeyDown(KeyCode.DownArrow))
+        else if (Input.GetKeyDown(KeyCode.DownArrow) || Input.GetKeyDown(KeyCode.S))
             SelectRow((_selected + 1) % _rows.Count);
 
-        if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter))
+        if (Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter))
             Choose(_selected);
     }
 

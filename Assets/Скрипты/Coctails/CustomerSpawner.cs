@@ -35,6 +35,7 @@ public class CustomerSpawner : MonoBehaviour
     public Customer[] customerPrefabs;
     public BarSeat[] seats;
     public RecipeData[] availableRecipes;
+    [SerializeField] private BeerTap beerTap;
     [SerializeField] private CashPayment cashPaymentPrefab;
     [SerializeField] private BoxCollider counterGlassSurface;
 
@@ -48,13 +49,16 @@ public class CustomerSpawner : MonoBehaviour
     [Header("Routes")]
     public SimpleDoor entranceDoor;
     public Transform[] entryPath;
+    public Transform entryDoorApproach;
     public Transform menuLookTarget;
     public Transform[] servicePath;
     public Transform[] loungePath;
     public LoungeSeat[] loungeSpots;
     public Transform[] exitPath;
     public Transform exitDoorApproach;
+    [Tooltip("Sidewalk points from the entrance junction towards the end of the street.")]
     public Transform[] leftDeparturePath;
+    [Tooltip("Sidewalk points from the entrance junction towards the end of the street.")]
     public Transform[] rightDeparturePath;
 
     [Header("Shift")]
@@ -86,12 +90,14 @@ public class CustomerSpawner : MonoBehaviour
     private int _nextVisit;
     private int _serviceLimit;
     private int _plannedArrivalInterval;
+    private Customer _incoming;
     private Customer _traveller;
     private Customer _activeOrder;
     private Customer _paymentGuest;
     private FirstPersonController _bartender;
+    private bool _paymentWithStory;
     private float _timer;
-    private bool _leaveLeft;
+    private bool _arriveLeft;
 
     public static bool IsCustomerDialogueActive => _active &&
         (_active._paymentGuest || (_active._activeOrder && _active._activeOrder.IsOrdering));
@@ -172,7 +178,9 @@ public class CustomerSpawner : MonoBehaviour
         _visitorPrefabs.Clear();
         _loungeReservations.Clear();
         _activeOrder = null;
+        _incoming = null;
         _traveller = null;
+        _paymentWithStory = false;
     }
 
     private void Update()
@@ -187,11 +195,14 @@ public class CustomerSpawner : MonoBehaviour
             }
         }
 
+        if (_paymentWithStory && _paymentGuest && _bartender && _bartender.CinemachineCameraTarget)
+            _paymentGuest.FaceDialoguePartner(_bartender.CinemachineCameraTarget.transform.position);
+
         if (ServicePaused || (_phone && _phone.BlocksService) || (_usesShiftSchedule && _nextVisit >= PlannedGuestCount)) return;
 
         _timer -= Time.deltaTime;
         int guestsInside = _usesShiftSchedule ? _plannedGuestsInside.Count : _visitors.Count;
-        if (_timer > 0f || _traveller || guestsInside >= maxVisitors || !HasVisitorRoutes ||
+        if (_timer > 0f || _incoming || guestsInside >= maxVisitors || !HasVisitorRoutes ||
             (entranceDoor && entranceDoor.isDoorLocked)) return;
 
         BarSeat seat = GetFreeSeat();
@@ -200,7 +211,7 @@ public class CustomerSpawner : MonoBehaviour
         if (_usesShiftSchedule)
         {
             ShiftPreset.PlannedVisit visit = _plannedVisits[_nextVisit];
-            RecipeData recipe = visit.Recipe ? visit.Recipe : ChooseAvailableRecipe();
+            RecipeData recipe = visit.Recipe ? visit.Recipe : ChooseAvailableRecipe(_shiftMenu, _phone && _phone.isActiveAndEnabled);
             if (!recipe)
             {
                 _timer = 1f;
@@ -211,11 +222,10 @@ public class CustomerSpawner : MonoBehaviour
         }
         else
         {
-            if (customerPrefabs == null || customerPrefabs.Length == 0 ||
-                availableRecipes == null || availableRecipes.Length == 0) return;
+            if (customerPrefabs == null || customerPrefabs.Length == 0) return;
 
             Customer prefab = PickVisitorPrefab();
-            RecipeData recipe = availableRecipes[Random.Range(0, availableRecipes.Length)];
+            RecipeData recipe = ChooseAvailableRecipe(availableRecipes, false);
             if (prefab && recipe)
             {
                 int guestIndex = 0;
@@ -227,19 +237,24 @@ public class CustomerSpawner : MonoBehaviour
         _timer = NextInterval();
     }
 
-    private RecipeData ChooseAvailableRecipe()
+    private RecipeData ChooseAvailableRecipe(IReadOnlyList<RecipeData> menu, bool requireIngredients)
     {
-        if (!_phone || !_phone.isActiveAndEnabled) return _shiftMenu[Random.Range(0, _shiftMenu.Count)];
-        _availableIngredients.Clear();
-        foreach (Bottle bottle in FindObjectsByType<Bottle>(FindObjectsSortMode.None))
-            if (bottle.isActiveAndEnabled && bottle.HasLiquidForPour())
-                _availableIngredients.Add(bottle.ingredient);
-
-        RecipeData choice = null;
-        int candidates = 0;
-        foreach (RecipeData recipe in _shiftMenu)
+        RecipeData beer = beerTap ? beerTap.Recipe : null;
+        if (requireIngredients)
         {
-            if (!recipe.entries.TrueForAll(entry => _availableIngredients.Contains(entry.ingredient))) continue;
+            _availableIngredients.Clear();
+            foreach (Bottle bottle in FindObjectsByType<Bottle>(FindObjectsSortMode.None))
+                if (bottle.isActiveAndEnabled && bottle.HasLiquidForPour())
+                    _availableIngredients.Add(bottle.ingredient);
+        }
+
+        RecipeData choice = beer;
+        int candidates = beer ? 1 : 0;
+        if (menu == null) return choice;
+        foreach (RecipeData recipe in menu)
+        {
+            if (!recipe || recipe == beer || (requireIngredients &&
+                !recipe.entries.TrueForAll(entry => _availableIngredients.Contains(entry.ingredient)))) continue;
             if (Random.Range(0, ++candidates) == 0) choice = recipe;
         }
         return choice;
@@ -247,27 +262,33 @@ public class CustomerSpawner : MonoBehaviour
 
     private void SpawnVisitor(BarSeat seat, Customer prefab, RecipeData recipe, int guestIndex, int? plannedDrinkSeconds)
     {
-        Transform entrance = entryPath[0];
-        Customer customer = Instantiate(prefab, entrance.position, entrance.rotation);
+        Transform[] streetPath = NextStreetPath();
+        Transform entrance = streetPath.Length > 0 ? streetPath[streetPath.Length - 1] : entryPath[0];
+        Transform next = streetPath.Length > 1 ? streetPath[streetPath.Length - 2] : entryPath[0];
+        Vector3 direction = Vector3.ProjectOnPlane(next.position - entrance.position, Vector3.up);
+        Quaternion facing = direction.sqrMagnitude > .0001f ? Quaternion.LookRotation(direction) : entrance.rotation;
+        Customer customer = Instantiate(prefab, entrance.position, facing);
         customer.name = prefab.name;
         _visitors.Add(customer);
-        ClaimRoute(customer);
+        _incoming = customer;
         if (plannedDrinkSeconds.HasValue) _plannedGuestsInside.Add(customer);
         else _visitorPrefabs.Add(customer, prefab);
-        customer.BeginVisit(this, seat, recipe, guestIndex, plannedDrinkSeconds);
+        customer.BeginVisit(this, seat, recipe, guestIndex, plannedDrinkSeconds, streetPath);
     }
 
     internal bool TryGetPlayerLookDirection(Transform visitor, Vector3 eyes, out Vector3 direction)
     {
         direction = Vector3.zero;
-        if (playerLookDistance <= 0f || !_bartender) return false;
+        if (!_bartender) return false;
 
         GameObject playerEyes = _bartender.CinemachineCameraTarget;
         if (!playerEyes || !playerEyes.activeInHierarchy) return false;
 
         Vector3 playerPosition = playerEyes.transform.position;
         direction = playerPosition - eyes;
-        if (direction.sqrMagnitude > playerLookDistance * playerLookDistance ||
+        if (_paymentWithStory && _paymentGuest && _paymentGuest.transform == visitor)
+            return direction.sqrMagnitude > 0.0001f;
+        if (playerLookDistance <= 0f || direction.sqrMagnitude > playerLookDistance * playerLookDistance ||
             Vector3.Dot(visitor.forward, direction) <= 0f)
             return false;
 
@@ -280,6 +301,7 @@ public class CustomerSpawner : MonoBehaviour
     {
         if (ServicePaused || _activeOrder || _paymentGuest || !_bartender || !_bartender.isActiveAndEnabled || !_bartender.Grounded)
             return false;
+        if (_phone && _phone.ConsumesInput) return false;
         if (_bartender.interaction && _bartender.interaction.IsHoldingItem) return false;
         if (GameManager.Instance && GameManager.Instance.dialogueManager &&
             GameManager.Instance.dialogueManager.isDialogueActive) return false;
@@ -300,6 +322,8 @@ public class CustomerSpawner : MonoBehaviour
     internal bool TryBeginOrder(Customer customer, bool automatic)
     {
         if (!CanBeginOrder(customer, automatic)) return false;
+        RecipeData firstBeer = beerTap ? beerTap.TakeFirstOrder() : null;
+        if (firstBeer) customer.order = firstBeer;
         _activeOrder = customer;
         customer.BeginOrderDialogue();
         _bartender.BeginDialogueFocus(customer);
@@ -339,16 +363,24 @@ public class CustomerSpawner : MonoBehaviour
         DialogueManager dialogue = GameManager.Instance ? GameManager.Instance.dialogueManager : null;
         if (!dialogue || !dialogue.isActiveAndEnabled || !dialogue.subText) return;
 
+        DialogueData[] story = _plannedGuestsInside.Contains(customer)
+            ? _plannedVisits[customer.GuestIndex].AfterPaymentDialogue
+            : null;
+        _paymentWithStory = story != null && System.Array.Exists(story,
+            line => line != null && !string.IsNullOrWhiteSpace(line.Text));
         _paymentGuest = customer;
-        if (_bartender) _bartender.BeginDialogueFocus(customer);
+        if (_bartender) _bartender.BeginDialogueFocus(customer, zoom: _paymentWithStory);
+
+        void FinishPayment() => EndPaymentDialogue(customer, false);
         dialogue.StartDialogue(servedRecipe.GetPaymentDialogue(paid),
-            onComplete: () => EndPaymentDialogue(customer, false));
+            onComplete: _paymentWithStory ? () => dialogue.StartDialogue(story, onComplete: FinishPayment) : FinishPayment);
     }
 
     private void EndPaymentDialogue(Customer customer, bool stopDialogue)
     {
         if (_paymentGuest != customer) return;
         _paymentGuest = null;
+        _paymentWithStory = false;
         if (_bartender) _bartender.EndDialogueFocus();
         if (stopDialogue && GameManager.Instance && GameManager.Instance.dialogueManager)
             GameManager.Instance.dialogueManager.StopDialogue();
@@ -378,6 +410,12 @@ public class CustomerSpawner : MonoBehaviour
     internal void ReleaseRoute(Customer customer)
     {
         if (_traveller == customer) _traveller = null;
+    }
+
+    internal void FinishArrival(Customer customer)
+    {
+        if (_incoming == customer) _incoming = null;
+        ReleaseRoute(customer);
     }
 
     internal bool HasPotentialCompany(Customer guest)
@@ -443,18 +481,20 @@ public class CustomerSpawner : MonoBehaviour
         if (spot) _loungeReservations.Remove(spot);
     }
 
-    internal Transform[] NextDeparturePath()
+    private Transform[] NextStreetPath()
     {
-        _leaveLeft = !_leaveLeft;
-        Transform[] path = _leaveLeft ? leftDeparturePath : rightDeparturePath;
-        return path != null && path.Length > 0 ? path : _leaveLeft ? rightDeparturePath : leftDeparturePath;
+        _arriveLeft = !_arriveLeft;
+        Transform[] preferred = _arriveLeft ? leftDeparturePath : rightDeparturePath;
+        Transform[] other = _arriveLeft ? rightDeparturePath : leftDeparturePath;
+        Transform[] path = preferred != null ? System.Array.FindAll(preferred, point => point) : System.Array.Empty<Transform>();
+        return path.Length > 0 || other == null ? path : System.Array.FindAll(other, point => point);
     }
 
     internal void Unregister(Customer customer, Transform loungeSpot)
     {
         EndPaymentDialogue(customer, true);
         ReleaseOrder(customer);
-        ReleaseRoute(customer);
+        FinishArrival(customer);
         ReleaseLoungeSpot(loungeSpot);
         _visitors.Remove(customer);
         _plannedGuestsInside.Remove(customer);

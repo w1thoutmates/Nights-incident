@@ -1,0 +1,11 @@
+Model Information:
+* title:	Modern Water Tap
+* source:	https://sketchfab.com/3d-models/modern-water-tap-5dce0e320de9447bb6349910c0f2e559
+* author:	Peter S (https://sketchfab.com/ponytail)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Modern Water Tap" (https://sketchfab.com/3d-models/modern-water-tap-5dce0e320de9447bb6349910c0f2e559) by Peter S (https://sketchfab.com/ponytail) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

@@ -61,6 +61,7 @@ MonoBehaviour:
   liquidTransform: {fileID: 28652546}
   liquidRenderer: {fileID: 28652544}
   liquidChildName: Liquid
+  dirtyGlassMaterial: {fileID: 2100000, guid: 1c66be607f85412baa946db3251e0702, type: 2}
   pourOpeningRadius: 0.04
   pourInteriorDepth: 0.118
 --- !u!54 &753686248

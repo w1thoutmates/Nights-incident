@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 612e7d4bfb14a614699834e4ae8f1b75, type: 3}
   m_Name: Mimosa
   m_EditorClassIdentifier: 
-  drinkName: Mimosa
+  drinkName: "\u041C\u0438\u043C\u043E\u0437\u0430"
   entries:
   - ingredient: {fileID: 11400000, guid: 48ce446a930540bfad2131891b9b363b, type: 2}
     ml: 75

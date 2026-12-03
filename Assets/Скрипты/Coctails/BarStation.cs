@@ -8,8 +8,14 @@ public sealed class BarStation : MonoBehaviour
     public Transform glassPickupPoint;
     public Bottle bottleSlot;
     [SerializeField, Min(.1f)] private float glassWashSeconds = 1.5f;
+    [SerializeField] private FaucetWashVisual faucet;
 
     internal float GlassWashSeconds => Mathf.Max(.1f, glassWashSeconds);
+
+    internal void SetWashWater(bool running)
+    {
+        if (faucet) faucet.SetRunning(running);
+    }
 
     internal bool TryWashGlass(Container glass)
     {

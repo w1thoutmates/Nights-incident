@@ -78,7 +78,9 @@ public sealed class ShiftVisitDrawer : PropertyDrawer
         bool fixedOrder = property.FindPropertyRelative(nameof(ShiftVisit.orderMode)).enumValueIndex == (int)ShiftOrderMode.Fixed;
         bool individualTime = property.FindPropertyRelative(nameof(ShiftVisit.overrideDrinkTime)).boolValue;
         int rows = 3 + (fixedOrder ? 1 : 0) + (individualTime ? 1 : 0);
-        return rows * EditorGUIUtility.singleLineHeight + (rows - 1) * EditorGUIUtility.standardVerticalSpacing;
+        SerializedProperty dialogue = property.FindPropertyRelative(nameof(ShiftVisit.afterPaymentDialogue));
+        return rows * (EditorGUIUtility.singleLineHeight + EditorGUIUtility.standardVerticalSpacing)
+            + EditorGUI.GetPropertyHeight(dialogue, true);
     }
 
     public override void OnGUI(Rect position, SerializedProperty property, GUIContent label)
@@ -111,6 +113,11 @@ public sealed class ShiftVisitDrawer : PropertyDrawer
             SerializedProperty range = property.serializedObject.FindProperty(nameof(ShiftPreset.drinkTime));
             ShiftSecondsDrawer.DrawValue(row, new GUIContent("Время гостя, с"), seconds, range);
         }
+
+        SerializedProperty dialogue = property.FindPropertyRelative(nameof(ShiftVisit.afterPaymentDialogue));
+        row.y += spacing;
+        row.height = EditorGUI.GetPropertyHeight(dialogue, true);
+        EditorGUI.PropertyField(row, dialogue, new GUIContent("Разговор после расчёта", dialogue.tooltip), true);
         EditorGUI.EndProperty();
     }
 

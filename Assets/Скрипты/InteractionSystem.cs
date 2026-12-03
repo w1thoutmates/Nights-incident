@@ -51,9 +51,11 @@ public class InteractionSystem : MonoBehaviour
     private bool _chargingThrow;
     private SitDownInteract _seating;
     private FirstPersonController _player;
+    private PlayerDrinking _drinking;
     private AudioSource _barWorkAudio;
     private AudioSource _glassWashAudio;
     private BarStation _washStation;
+    private BeerTap _heldTap;
     private float _washElapsed;
 
 #if UNITY_EDITOR
@@ -63,6 +65,7 @@ public class InteractionSystem : MonoBehaviour
 
     public bool IsHoldingItem => _heldObject != null;
     internal bool PhoneControlsLocked { get; set; }
+    internal TMP_FontAsset HintFont => interactionText ? interactionText.font : null;
 
     internal IReadOnlyList<Renderer> OutlineRenderers => _outlineRenderers;
     private bool CanPickUpItems => !shiftFlashlight || !shiftFlashlight.IsEquipped;
@@ -71,6 +74,7 @@ public class InteractionSystem : MonoBehaviour
     {
         TryGetComponent(out _seating);
         TryGetComponent(out _player);
+        TryGetComponent(out _drinking);
         if (!playerCamera) playerCamera = Camera.main;
         if (!pourStream && !TryGetComponent(out pourStream))
             pourStream = gameObject.AddComponent<PourStreamVisual>();
@@ -78,6 +82,7 @@ public class InteractionSystem : MonoBehaviour
 
     private void OnDisable()
     {
+        if (_drinking) _drinking.CancelDrink();
         if (shakeProgressBar) shakeProgressBar.Hide();
         if (_heldVessel is Bottle bottle && bottle && bottle.Home)
             ReturnBottle(bottle);
@@ -89,14 +94,17 @@ public class InteractionSystem : MonoBehaviour
 
     private void Update()
     {
+        _heldTap = null;
         if (!playerCamera)
         {
+            if (_drinking) _drinking.CancelDrink();
             ResetGlassWash();
             SetOutlineTarget(null);
             return;
         }
         if (PhoneControlsLocked || (_player && _player.ShiftControlsLocked) || DialogueManager.PlayerIsChoosing || CustomerSpawner.IsCustomerDialogueActive)
         {
+            if (_drinking) _drinking.CancelDrink();
             ResetGlassWash();
             _wantPour = _wantShake = _chargingThrow = false;
             SetOutlineTarget(null);
@@ -115,6 +123,13 @@ public class InteractionSystem : MonoBehaviour
             SetOutlineTarget(null);
             bool canStand = seating.IsSeated && !seating.IsTransitioning;
             SetPrompt(canStand ? UseHint("Stand up") : string.Empty, canStand);
+            return;
+        }
+
+        if (_drinking && _drinking.IsDrinking)
+        {
+            _drinking.AdvanceDrink(_heldVessel as Container, Time.deltaTime);
+            SuppressHeldActionsForDrink();
             return;
         }
 
@@ -161,22 +176,44 @@ public class InteractionSystem : MonoBehaviour
         BarStation station = hitSomething ? hit.collider.GetComponentInParent<BarStation>() : null;
         string useHint;
         if (station && station.drain && heldContainer && heldContainer.IsDirty)
-            useHint = UpdateGlassWash(station, heldContainer, hit.point);
+            useHint = UpdateGlassWash(station, heldContainer);
         else
         {
             ResetGlassWash();
             useHint = hitSomething ? HandleHeldAim(hit, station, heldContainer, usePressed, out target) : string.Empty;
         }
+        if (string.IsNullOrEmpty(useHint) && !CanPourIntoAimedReceiver() &&
+            _drinking && _drinking.CanDrink(heldContainer))
+        {
+            useHint = UseHint("Выпить");
+            if (usePressed)
+            {
+                _drinking.BeginDrink(heldContainer);
+                SuppressHeldActionsForDrink();
+                return;
+            }
+        }
+
         bool hasUseAction = !string.IsNullOrEmpty(useHint);
         if (!_heldObject) useHint = string.Empty;
-        string pourHint = _heldObject ? GetPourHint(heldContainer) : string.Empty;
+        string pourHint = _heldObject && !_heldTap ? GetPourHint(heldContainer) : string.Empty;
         SetPrompt(JoinHints(useHint, pourHint), _heldObject && (hasUseAction || CanPourIntoAimedReceiver()));
 
-        if (_heldObject && !(_heldVessel is Bottle bottle && bottle.Home))
+        if (_heldTap) _wantPour = _wantShake = _chargingThrow = false;
+        else if (_heldObject && !(_heldVessel is Bottle bottle && bottle.Home))
             HandleThrow();
 
         _heldUseOutlineTarget = _heldObject ? target : null;
         if (!_heldObject) SetOutlineTarget(null);
+    }
+
+    private void SuppressHeldActionsForDrink()
+    {
+        _wantPour = _wantShake = _chargingThrow = false;
+        _heldUseOutlineTarget = null;
+        _aimedReceiver = null;
+        SetOutlineTarget(null);
+        SetPrompt(string.Empty, false);
     }
 
     private void LateUpdate()
@@ -197,7 +234,8 @@ public class InteractionSystem : MonoBehaviour
             !shaker.IsShaken && shaker.HasLiquidForPour();
 
         Transform eye = playerCamera.transform;
-        _aimedReceiver = _heldVessel != null ? FindPourTarget(eye) : null;
+        bool drinking = _drinking && _drinking.IsDrinking;
+        _aimedReceiver = _heldVessel != null && !_heldTap && !drinking ? FindPourTarget(eye) : null;
         Container receiver = pouring ? _aimedReceiver : null;
         float doseRemaining = GetDoseRemaining(receiver);
         if (doseRemaining <= DoseToleranceMl ||
@@ -210,7 +248,8 @@ public class InteractionSystem : MonoBehaviour
         float? washProgress = _washStation ? Mathf.Clamp01(_washElapsed / _washStation.GlassWashSeconds) : null;
         float dt = Time.deltaTime;
         float flow = itemMotion.Apply(_heldObject.transform, _heldVessel, receiver, playerCamera,
-            pouring, shaking, washProgress, dt, out bool poseVisible);
+            pouring, shaking, washProgress, dt, out bool poseVisible, _heldTap ? _heldTap.GlassRim : null,
+            drinking ? _drinking.GlassPoseWeight : 0f);
 
         bool mixing = shaking && poseVisible;
         if (mixing) shaker.AdvanceShake(dt);
@@ -219,19 +258,24 @@ public class InteractionSystem : MonoBehaviour
                 Mathf.SmoothStep(0f, 1f, doseRemaining / PrecisionPourRangeMl));
 
         bool received = pourStream && pourStream.ShowPour(_heldVessel, receiver, flow);
+        bool tapPouring = _heldTap && poseVisible && TryPourBeer(_heldTap, shaker, dt);
         BarSoundscape barAudio = BarSoundscape.For(this);
         if (barAudio)
         {
-            float audibleFlow = pouring && pourStream && pourStream.IsPouring ? Mathf.Clamp01(flow) : 0f;
-            Vector3 position = received && receiver ? receiver.transform.position : _heldObject.transform.position;
-            barAudio.UpdateBarWork(transform, position, received ? receiver : null, audibleFlow, mixing, ref _barWorkAudio);
+            float audibleFlow = tapPouring ? 1f : pouring && pourStream && pourStream.IsPouring ? Mathf.Clamp01(flow) : 0f;
+            Container audioReceiver = tapPouring ? shaker : received ? receiver : null;
+            Vector3 position = audioReceiver ? audioReceiver.transform.position : _heldObject.transform.position;
+            barAudio.UpdateBarWork(transform, position, audioReceiver, audibleFlow, mixing, ref _barWorkAudio);
         }
         else if (_barWorkAudio && _barWorkAudio.isPlaying)
             _barWorkAudio.Stop();
         if (received && receiver != null)
         {
             float flowTime = Mathf.Min(dt * flow, doseRemaining / _heldVessel.VisualPourRate);
+            float previousAmount = receiver.Total;
             _heldVessel.PourTo(receiver, flowTime);
+            if (GameManager.Instance && GameManager.Instance.objectiveManager && receiver.Total > previousAmount)
+                GameManager.Instance.objectiveManager.TrackRecipeVessel(receiver, receivedPour: true, pourSource: shaker);
             if (_precisionTargetMl > 0f && _heldVessel is Bottle bottle &&
                 receiver.GetAmount(bottle.ingredient) >= _precisionTargetMl - DoseToleranceMl)
                 _doseComplete = true;
@@ -254,6 +298,20 @@ public class InteractionSystem : MonoBehaviour
         GameObject target = _heldUseOutlineTarget;
         if (!target && CanPourIntoAimedReceiver()) target = _aimedReceiver.gameObject;
         SetOutlineTarget(CustomerSpawner.IsCustomerDialogueActive ? null : target);
+    }
+
+    private bool TryPourBeer(BeerTap tap, Container glass, float dt)
+    {
+        Matrix4x4 opening = glass.PourOutletToWorld;
+        Vector3 rim = opening.MultiplyPoint3x4(Vector3.zero);
+        if ((rim - tap.GlassRim).sqrMagnitude > .0001f || !tap.Pour(glass, dt)) return false;
+
+        float contactHeight = glass.GetPourContactHeight(opening.inverse);
+        float surfaceY = opening.MultiplyPoint3x4(Vector3.up * contactHeight).y;
+        if (pourStream) pourStream.ShowFaucet(tap.Outlet, Vector3.down, surfaceY, tap.Ingredient.liquidColor, 1f);
+        if (GameManager.Instance && GameManager.Instance.objectiveManager)
+            GameManager.Instance.objectiveManager.TrackRecipeVessel(glass, receivedPour: true);
+        return true;
     }
 
     private float GetDoseRemaining(Container receiver)
@@ -308,6 +366,7 @@ public class InteractionSystem : MonoBehaviour
             BarStation marker = candidate.collider.GetComponent<BarStation>();
             if (marker && !CanUseStationMarker(marker)) continue;
             if (candidate.collider.isTrigger && !marker &&
+                !candidate.collider.TryGetComponent<BeerTap>(out _) &&
                 (_heldObject || !candidate.collider.TryGetComponent<CashPayment>(out _))) continue;
 
             hit = candidate;
@@ -391,12 +450,18 @@ public class InteractionSystem : MonoBehaviour
     private string HandlePickup(RaycastHit hit, bool usePressed, out GameObject target)
     {
         target = null;
+        if (hit.collider.TryGetComponent(out BeerTap tap) && tap.Recipe)
+        {
+            target = tap.gameObject;
+            return "Пивной кран · Возьми чистый стакан";
+        }
+
         if (hit.collider.GetComponentInParent<ShiftBreaker>() is ShiftBreaker breaker && breaker)
         {
             if (!breaker.CanUse) return breaker.Status;
             target = breaker.gameObject;
             if (usePressed) breaker.TryUse();
-            return UseHint("Выключить рубильник");
+            return UseHint(breaker.UseAction);
         }
 
         if (hit.collider.GetComponentInParent<ShiftFlashlight>() is ShiftFlashlight flashlight && flashlight)
@@ -456,6 +521,15 @@ public class InteractionSystem : MonoBehaviour
 
     private string HandleHeldAim(RaycastHit hit, BarStation station, Container glass, bool usePressed, out GameObject target)
     {
+        if (hit.collider.TryGetComponent(out BeerTap tap) && tap.Recipe)
+        {
+            target = tap.gameObject;
+            if (!tap.Accepts(glass)) return "Нужен чистый пустой стакан";
+            if (Input.GetKey(interactionKeyBind)) _heldTap = tap;
+            if (tap.Remaining(glass) <= DoseToleranceMl) return "Порция готова";
+            return JoinHints(UseHint("Удерживай, чтобы налить пиво"), glass.GetMeasureText());
+        }
+
         string doorHint = HandleDoor(hit.collider, usePressed, out target);
         if (!string.IsNullOrEmpty(doorHint)) return doorHint;
 
@@ -475,7 +549,7 @@ public class InteractionSystem : MonoBehaviour
             target = customer.gameObject;
             string drinkName = customer.order.drinkName;
             string guestLabel = customer.GuestLabel;
-            string hint = UseHint($"Serve {drinkName} to {guestLabel}");
+            string hint = UseHint($"Подать «{drinkName}» • {guestLabel}");
             string mismatch = glass.GetRecipeMismatch(customer.order);
             if (usePressed) Serve(customer, glass);
             return JoinHints(hint, mismatch);
@@ -489,7 +563,7 @@ public class InteractionSystem : MonoBehaviour
                 if (audio) audio.PlayDrain(hit.point, Mathf.Clamp01(glass.Total / glass.capacity));
                 glass.Clear();
             }
-            return UseHint(glass.isShaker ? "Empty shaker" : "Empty glass");
+            return UseHint(glass.isShaker ? "Опустошить шейкер" : "Опустошить стакан");
         }
 
         if (station && station.glassTemplate && glass && !glass.isShaker && !glass.IsDirty && glass.Total <= 0.5f)
@@ -514,12 +588,13 @@ public class InteractionSystem : MonoBehaviour
         return string.Empty;
     }
 
-    private string UpdateGlassWash(BarStation station, Container glass, Vector3 position)
+    private string UpdateGlassWash(BarStation station, Container glass)
     {
         bool holding = Input.GetKey(interactionKeyBind);
         if (_washStation != station || !holding) ResetGlassWash();
         if (holding)
         {
+            if (!_washStation) station.SetWashWater(true);
             _washStation = station;
             _washElapsed += Time.deltaTime;
             if (_washElapsed >= station.GlassWashSeconds && station.TryWashGlass(glass))
@@ -529,13 +604,14 @@ public class InteractionSystem : MonoBehaviour
             }
 
             BarSoundscape audio = BarSoundscape.For(this);
-            if (audio) audio.PlayGlassWash(transform, position, ref _glassWashAudio);
+            if (audio) audio.PlayGlassWash(transform, station.transform.position, ref _glassWashAudio);
         }
         return "Hold " + UseHint("Wash glass");
     }
 
     private void ResetGlassWash()
     {
+        if (_washStation) _washStation.SetWashWater(false);
         _washStation = null;
         _washElapsed = 0f;
         if (_glassWashAudio && _glassWashAudio.isPlaying) _glassWashAudio.Stop();
@@ -577,9 +653,9 @@ public class InteractionSystem : MonoBehaviour
     private string GetPourHint(Container heldContainer)
     {
         bool canPour = CanPourIntoAimedReceiver();
-        string hint = canPour ? KeyHint(_heldVessel is Bottle ? "LMB" : "RMB", "Pour") : string.Empty;
+        string hint = canPour ? KeyHint(_heldVessel is Bottle ? "LMB" : "RMB", "Наливать") : string.Empty;
         if (heldContainer && heldContainer.isShaker && heldContainer.HasLiquidForPour() && !heldContainer.IsShaken)
-            hint = JoinHints(hint, KeyHint("LMB", "Shake"));
+            hint = JoinHints(hint, KeyHint("LMB", "Встряхивать"));
 
         Container meter = canPour || (_doseComplete && _aimedReceiver == _precisionReceiver)
             ? _aimedReceiver : heldContainer;
@@ -620,6 +696,8 @@ public class InteractionSystem : MonoBehaviour
         _heldObject = item;
         if (item.TryGetComponent(out BarPropImpact impact)) impact.Disarm();
         _heldVessel = item.GetComponentInChildren<Usable>();
+        if (_heldVessel is Container vessel && GameManager.Instance && GameManager.Instance.objectiveManager)
+            GameManager.Instance.objectiveManager.TrackRecipeVessel(vessel);
         if (_heldVessel is Bottle deliveredBottle) deliveredBottle.ReleaseFromDeliveryPoint();
         _heldBody = item.GetComponent<Rigidbody>();
         if (_heldBody)
@@ -713,7 +791,9 @@ public class InteractionSystem : MonoBehaviour
 
     private void ReleaseHeldItem()
     {
+        if (_drinking) _drinking.CancelDrink();
         ResetGlassWash();
+        _heldTap = null;
         if (_barWorkAudio) _barWorkAudio.Stop();
         if (pourStream) pourStream.Hide();
         itemMotion.Release();

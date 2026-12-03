@@ -109,6 +109,8 @@ public class DialogueManager : MonoBehaviour
     private float _phoneElapsed;
     private float _phoneRevealTime;
     private bool _phoneLineShown;
+    private float _playerAsideRemaining;
+    private float _playerAsideTypingElapsed;
 
     internal static bool PlayerIsChoosing => GameManager.Instance &&
         GameManager.Instance.dialogueManager && GameManager.Instance.dialogueManager._choosingResponse;
@@ -124,7 +126,8 @@ public class DialogueManager : MonoBehaviour
         else _enabledFlags.Remove(flag.Trim());
     }
 
-    public void StartDialogue(DialogueData[] dialogues, float letterDelay = DefaultLetterDelay, Action onComplete = null)
+    public void StartDialogue(DialogueData[] dialogues, float letterDelay = DefaultLetterDelay, Action onComplete = null,
+        float holdSeconds = -1f)
     {
         StopDialogue();
         if (!isActiveAndEnabled || !subText || dialogues == null || !Array.Exists(dialogues, HasText))
@@ -132,18 +135,19 @@ public class DialogueManager : MonoBehaviour
             onComplete?.Invoke();
             return;
         }
-        _activeDialogueRoutine = StartCoroutine(PlayDialogue(dialogues, letterDelay, onComplete));
+        _activeDialogueRoutine = StartCoroutine(PlayDialogue(dialogues, letterDelay, onComplete, holdSeconds));
     }
 
-    public IEnumerator TypeDialogueRoutine(DialogueData[] dialogues, float letterDelay = DefaultLetterDelay)
+    public IEnumerator TypeDialogueRoutine(DialogueData[] dialogues, float letterDelay = DefaultLetterDelay,
+        float holdSeconds = -1f)
     {
-        StartDialogue(dialogues, letterDelay);
+        StartDialogue(dialogues, letterDelay, holdSeconds: holdSeconds);
         Coroutine run = _activeDialogueRoutine;
         while (run != null && _activeDialogueRoutine == run)
             yield return null;
     }
 
-    private IEnumerator PlayDialogue(DialogueData[] dialogues, float letterDelay, Action onComplete)
+    private IEnumerator PlayDialogue(DialogueData[] dialogues, float letterDelay, Action onComplete, float holdSeconds)
     {
         StopTypingAudio();
         isDialogueActive = true;
@@ -179,7 +183,8 @@ public class DialogueManager : MonoBehaviour
 
             if (choiceIndex < 0)
             {
-                while (!AdvancePressed()) yield return null;
+                if (holdSeconds >= 0f) yield return new WaitForSecondsRealtime(holdSeconds);
+                else while (!AdvancePressed()) yield return null;
                 index = GetNextLine(dialogues, index, data.Next);
             }
             else
@@ -335,6 +340,7 @@ public class DialogueManager : MonoBehaviour
         StopTypingAudio();
         CloseChoices();
         _availableChoices.Clear();
+        _playerAsideRemaining = 0f;
         if (subText) subText.text = string.Empty;
         SetSpeakerText(null);
         isDialogueActive = false;
@@ -344,8 +350,33 @@ public class DialogueManager : MonoBehaviour
         else _panel?.Reflow(panelWidth, _choiceView);
     }
 
+    internal bool TryShowPlayerAside(string text, float duration)
+    {
+        if (!isActiveAndEnabled || !subText || isDialogueActive ||
+            !string.IsNullOrEmpty(_phoneLine) || !string.IsNullOrEmpty(subText.text))
+            return false;
+
+        SetSpeakerText(null);
+        int characters = BeginSubtitle(subText, text, Color.white);
+        _playerAsideTypingElapsed = 0f;
+        _playerAsideRemaining = duration;
+        if (characters > 0) StartTypingAudio();
+        return true;
+    }
+
+    internal void ClearPlayerAside()
+    {
+        if (_playerAsideRemaining <= 0f) return;
+        _playerAsideRemaining = 0f;
+        StopTypingAudio();
+        if (subText) subText.text = string.Empty;
+        SetSpeakerText(null);
+        RefreshPanel();
+    }
+
     internal void SetPhoneSubtitle(string speaker, string text, float duration)
     {
+        ClearPlayerAside();
         if (!isDialogueActive) StopTypingAudio();
         _phoneSpeakerName = speaker;
         _phoneLine = text;
@@ -357,9 +388,31 @@ public class DialogueManager : MonoBehaviour
 
     private void Update()
     {
+        if (_playerAsideRemaining > 0f) UpdatePlayerAside();
         if (string.IsNullOrEmpty(_phoneLine)) return;
         _phoneElapsed += Time.deltaTime;
         if (!isDialogueActive) ShowPhoneSubtitle();
+    }
+
+    private void UpdatePlayerAside()
+    {
+        if (!subText)
+        {
+            ClearPlayerAside();
+            return;
+        }
+
+        int total = subText.textInfo.characterCount;
+        if (subText.maxVisibleCharacters < total)
+        {
+            _playerAsideTypingElapsed += Time.deltaTime;
+            subText.maxVisibleCharacters = Mathf.Min(total, Mathf.FloorToInt(_playerAsideTypingElapsed / DefaultLetterDelay));
+            if (subText.maxVisibleCharacters == total) StopTypingAudio();
+            return;
+        }
+
+        if (_playerAsideRemaining <= Time.deltaTime) ClearPlayerAside();
+        else _playerAsideRemaining -= Time.deltaTime;
     }
 
     private void LateUpdate()

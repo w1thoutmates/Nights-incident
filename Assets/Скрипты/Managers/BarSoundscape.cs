@@ -51,6 +51,7 @@ public sealed class BarSoundscape : MonoBehaviour
     [SerializeField] private AudioClip pourIntoShaker;
     [SerializeField] private AudioClip mixInShaker;
     [SerializeField] private AudioClip emptyIntoSink;
+    [SerializeField] private AudioClip glassWashLoop;
     [SerializeField, Range(0f, 1f)] private float propVolume = .44f;
     [SerializeField, Range(0f, 1f)] private float pourVolume = .42f;
     [SerializeField, Range(0f, 1f)] private float shakeVolume = .35f;
@@ -119,15 +120,25 @@ public sealed class BarSoundscape : MonoBehaviour
         if (travelled < stride) return;
         travelled %= stride;
 
+        PlayStep(actor, feet, player, volumeScale, ref source);
+    }
+
+    internal void GuestStep(Transform guest, Vector3 contact, ref AudioSource source) =>
+        PlayStep(guest, contact, false, .72f, ref source);
+
+    internal static bool IsGroundContact(RaycastHit hit) =>
+        hit.normal.y >= .45f && !hit.rigidbody && !(hit.collider is CharacterController) &&
+        !hit.collider.GetComponentInParent<Customer>();
+
+    private void PlayStep(Transform actor, Vector3 feet, bool player, float volumeScale, ref AudioSource source)
+    {
         int count = Physics.RaycastNonAlloc(feet + Vector3.up * .32f, Vector3.down, groundHits,
             player ? .74f : 2.45f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
         int nearest = -1;
         for (int i = 0; i < count; i++)
         {
             RaycastHit hit = groundHits[i];
-            if (hit.normal.y < .45f || hit.rigidbody || hit.collider is CharacterController ||
-                hit.collider.GetComponentInParent<Customer>() ||
-                (nearest >= 0 && hit.distance >= groundHits[nearest].distance)) continue;
+            if ((nearest >= 0 && hit.distance >= groundHits[nearest].distance) || !IsGroundContact(hit)) continue;
             nearest = i;
         }
         if (nearest < 0) return;
@@ -229,10 +240,10 @@ public sealed class BarSoundscape : MonoBehaviour
 
     internal void PlayGlassWash(Transform owner, Vector3 position, ref AudioSource source)
     {
-        if (!emptyIntoSink) return;
+        if (!glassWashLoop) return;
         if (!source) source = CreateSource(owner, "Washing glasses", 7f);
         source.transform.position = position;
-        SetLoop(source, emptyIntoSink, pourVolume);
+        SetLoop(source, glassWashLoop, pourVolume);
     }
 
     internal void UpdateBarWork(Transform owner, Vector3 position, Container receiver, float flow, bool mixing,

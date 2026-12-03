@@ -103,7 +103,8 @@ public sealed class BarPhone : MonoBehaviour
         }
         _shop = new PhoneShop(deliveryPoint);
         _shop.Delivered += OnDeliveryArrived;
-        _view = new PhoneView(this, viewCamera, handsetPrefab, font, cameraOffset, callSubtitlePosition, callSticker);
+        _view = new PhoneView(this, viewCamera, handsetPrefab, font, interaction.HintFont, cameraOffset,
+            callSubtitlePosition, callSticker);
         _calls.Changed += OnCallChanged;
         _calls.Ended += OnCallEnded;
         _chats.Changed += Refresh;
@@ -195,11 +196,17 @@ public sealed class BarPhone : MonoBehaviour
 
     internal int NextGuestCue(int served, int limit)
     {
-        if (!isActiveAndEnabled || calls == null) return limit;
-        foreach (PhoneCallCue cue in calls)
-            if (Matches(cue, PhoneCallCue.Trigger.AfterGuestsServed) &&
-                cue.servedGuests > served && cue.servedGuests < limit)
-                limit = cue.servedGuests;
+        if (!isActiveAndEnabled) return limit;
+        if (calls != null)
+            foreach (PhoneCallCue cue in calls)
+                if (Matches(cue, PhoneCallCue.Trigger.AfterGuestsServed) &&
+                    cue.servedGuests > served && cue.servedGuests < limit)
+                    limit = cue.servedGuests;
+        if (messages != null)
+            foreach (PhoneMessageCue cue in messages)
+                if (Matches(cue, PhoneMessageCue.Trigger.AfterGuestsServed) &&
+                    cue.servedGuests > served && cue.servedGuests < limit)
+                    limit = cue.servedGuests;
         return limit;
     }
 
@@ -222,7 +229,16 @@ public sealed class BarPhone : MonoBehaviour
         FireMatching(PhoneCallCue.Trigger.PlayerAction, cue => cue.action == action);
         if (messages == null) return;
         foreach (PhoneMessageCue message in messages)
-            if (message?.action == action) _chats.Receive(message);
+            if (Matches(message, PhoneMessageCue.Trigger.PlayerAction) && message.action == action)
+                _chats.Receive(message);
+    }
+
+    internal void SendMilestoneMessages(PhoneMessageCue.Trigger trigger, int guests = 0)
+    {
+        if (!isActiveAndEnabled || messages == null) return;
+        foreach (PhoneMessageCue cue in messages)
+            if (Matches(cue, trigger) && (trigger != PhoneMessageCue.Trigger.AfterGuestsServed || cue.servedGuests == guests))
+                _chats.Receive(cue);
     }
 
     public void SendMessage(int messageIndex)
@@ -239,6 +255,9 @@ public sealed class BarPhone : MonoBehaviour
     }
 
     private bool Matches(PhoneCallCue cue, PhoneCallCue.Trigger trigger) =>
+        cue != null && cue.contact && cue.trigger == trigger && (cue.day == 0 || cue.day == _day);
+
+    private bool Matches(PhoneMessageCue cue, PhoneMessageCue.Trigger trigger) =>
         cue != null && cue.contact && cue.trigger == trigger && (cue.day == 0 || cue.day == _day);
 
     private bool Schedule(PhoneCallCue cue)

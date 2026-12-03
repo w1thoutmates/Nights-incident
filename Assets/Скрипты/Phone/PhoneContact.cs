@@ -50,16 +50,31 @@ public sealed class PhoneCallCue
 public sealed class PhoneReply
 {
     public string text;
+    [TextArea] public string additionalText;
     [TextArea] public string response;
+    [TextArea] public string followUpResponse;
+    [Tooltip("Закрывает остальные вопросы к этому сообщению.")]
+    public bool endsReplyGroup;
     public string storyAction;
 }
 
 [Serializable]
 public sealed class PhoneMessageCue
 {
+    public enum Trigger { PlayerAction, AfterGuestsServed, AfterGuestsLeave }
+
     public PhoneContact contact;
+    [Min(0), Tooltip("Номер смены. Ноль — любая смена.")]
+    public int day;
+    public Trigger trigger;
+    [Min(1), Tooltip("Используется в режиме After Guests Served.")]
+    public int servedGuests = 1;
     [Tooltip("Идентификатор действия, которое присылает сообщение. Пустое поле допускает ручную отправку.")]
     public string action;
     [TextArea] public string text;
+    [Tooltip("Каждый вопрос можно задать один раз. Остальные вопросы останутся доступны.")]
+    public bool allowMultipleReplies;
+    [Tooltip("Закрывает оставшиеся варианты ответа на предыдущие сообщения этого контакта.")]
+    public bool replacePreviousReplies;
     public PhoneReply[] replies;
 }
